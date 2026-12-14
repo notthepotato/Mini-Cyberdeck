@@ -319,6 +319,21 @@ def usb_label(dev):
     return ""
 
 
+# USB-serial bridges found on Meshtastic boards: CP210x and CH9102/CH34x on T-Beam v1.x,
+# native Espressif USB on the T-Beam Supreme and other ESP32-S3 boards.
+NODE_HINTS = ("cp210", "ch910", "ch34", "usb single serial", "espressif", "usb jtag", "t-beam", "lilygo",
+              "meshtastic", "nrf52", "rak")
+
+
+def find_node_port(ports):
+    """The first port that looks like a Meshtastic node, judged by its USB product name."""
+    for p in ports:
+        label = usb_label(p).lower()
+        if any(h in label for h in NODE_HINTS):
+            return p
+    return None
+
+
 class MeshLink:
     """One connection to a Meshtastic node. A reader thread parses frames; the UI reads the state."""
 

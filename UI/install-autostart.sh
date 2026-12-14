@@ -7,6 +7,8 @@
 #   2. sets the Pi to boot to the console and log you in automatically
 #   3. adds a few lines to your login profile that start CYBERDECK on the
 #      main screen (never over SSH, never inside the desktop)
+#   4. optionally sets up the MESH add-on for a Meshtastic T-Beam
+#      (install-mesh.sh; you can also run that on its own any time)
 #
 # Undo everything with:   bash ~/Documents/UI/uninstall-autostart.sh
 set -euo pipefail
@@ -27,7 +29,7 @@ fi
 
 echo "== CYBERDECK autostart setup =="
 
-echo "[1/3] Installing the full-screen kiosk (cage + foot)..."
+echo "[1/4] Installing the full-screen kiosk (cage + foot)..."
 if sudo apt-get update -qq && sudo apt-get install -y cage foot; then
     echo "      done"
 else
@@ -36,11 +38,11 @@ else
     echo "      script later to add the kiosk."
 fi
 
-echo "[2/3] Booting to the console with automatic login..."
+echo "[2/4] Booting to the console with automatic login..."
 sudo raspi-config nonint do_boot_behaviour B2
 echo "      done"
 
-echo "[3/3] Starting CYBERDECK when you log in on the main screen..."
+echo "[3/4] Starting CYBERDECK when you log in on the main screen..."
 if [ -f "$HOME/.bash_profile" ]; then
     PROFILE="$HOME/.bash_profile"
 else
@@ -62,6 +64,21 @@ fi
 $END
 EOF
 echo "      added to $PROFILE"
+
+echo "[4/4] MESH add-on (Meshtastic T-Beam on USB)..."
+read -r -p "      Set it up now? You can also run install-mesh.sh later. [Y/n] " mesh_answer || mesh_answer=""
+case "${mesh_answer:-y}" in
+    [yY]*)
+        if [ -f "$DIR/install-mesh.sh" ]; then
+            echo
+            bash "$DIR/install-mesh.sh" --from-autostart || echo "      MESH add-on setup didn't finish; re-run: bash $DIR/install-mesh.sh"
+            echo
+        else
+            echo "      install-mesh.sh is missing next to this script; git pull and re-run it."
+        fi
+        ;;
+    *) echo "      skipped" ;;
+esac
 
 echo
 echo "All set. From the next boot the Pi goes straight into CYBERDECK."

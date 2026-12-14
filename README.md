@@ -144,6 +144,8 @@ screen, with no taskbar or window borders.
   (default 11; bigger number = bigger text, fewer columns).
 * **SSH** logins are left alone and get a normal shell.
 * **Undo:** `bash ~/Documents/UI/uninstall-autostart.sh` boots to the desktop again.
+* **MESH add-on:** the last step offers to set up the MESH page for a T-Beam
+  (the same as running `install-mesh.sh`, see the MESH section).
 
 ### Small screens & text cut off at the edges (e.g. a 5" 800×480 panel)
 
@@ -298,8 +300,18 @@ only), so there's nothing to pip install.
 | **C** | clear MeshBoost's outbox |
 | **D** | disconnect · **Y** resync · **W** wipe the chat · **PgUp/PgDn** scroll |
 
-Connect at startup with `--mesh /dev/ttyACM0`. If the node has Wi-Fi on, use
-`--mesh 192.168.1.50` instead (Meshtastic's TCP API, port 4403). A T-Beam v1.x
+**Set it up in one go:** `bash UI/install-mesh.sh` (it's also offered at the end
+of `install-autostart.sh`). It checks serial permissions, finds the T-Beam, can
+make the MESH page connect on its own, and can flash the latest
+[MeshBoost](https://github.com/notthepotato/MeshBoost/releases/tag/firmware-latest)
+build onto the T-Beam with esptool. Flashing keeps the T-Beam's settings unless
+you choose a full install. Re-run it any time.
+
+Auto-connect is `--mesh auto`: the deck connects whenever a T-Beam is plugged in,
+and reconnects after you unplug and replug it (**D** stops that until you press
+**O**). The installer saves `CYBERDECK_MESH=auto` in `UI/cyberdeck.conf`, which
+the launcher reads. You can also name a port (`--mesh /dev/ttyACM0`), or a node's
+Wi-Fi address (`--mesh 192.168.1.50`, Meshtastic's TCP API on port 4403). A T-Beam v1.x
 appears as a CP210x or CH9102 USB adapter (`/dev/ttyACM0` or `/dev/ttyUSB0`).
 The Supreme appears as Espressif USB JTAG. Don't have the same port open on the
 SERIAL page at the same time.
@@ -314,7 +326,8 @@ the CPU passes 80°C, or the Pi reports under-voltage.
     --saver 10         matrix screensaver after 10 idle minutes
     --pin 18           tach on a different GPIO
     --baud 115200      default baud for the SERIAL tab
-    --mesh /dev/ttyACM0   connect the MESH tab at start (or a node's Wi-Fi IP)
+    --mesh auto        connect the MESH tab to a T-Beam whenever it's plugged in
+                       (or a port like /dev/ttyACM0, or a node's Wi-Fi IP)
     --margin 3         inset the UI by N cells (for displays that crop the edge)
     --no-mouse         keep normal text selection in the terminal
 

@@ -2076,6 +2076,8 @@ class App:
         self.mesh_target = None            # None = primary channel, else a node number for DMs
         self.mesh_scroll = 0
         self.mesh_max_scroll = 0
+        self._mesh_auto_next = 0.0
+        self._mesh_hold = False            # D pressed: don't auto-reconnect until O
         self.pentest_mode = 0
         self.pt_hits = []
         self._kit_arm = False
@@ -2241,6 +2243,15 @@ class App:
         if PAGES[self.page] in ("DASH", "PROC") and now >= self._next_proc:
             self._next_proc = now + 2.0
             self.procs.sample(self.sys.mem.get("MemTotal", 0))
+        if self.mesh and not self.mesh.connected and self.args.mesh == "auto" and not self._mesh_hold \
+                and now >= self._mesh_auto_next:
+            # --mesh auto: connect whenever the T-Beam is plugged in (again)
+            self._mesh_auto_next = now + 5.0
+            port = meshlink.find_node_port(self.mesh_port_list(force=True))
+            if port:
+                self.mesh_open(port)
+                if not self.mesh.connected:
+                    self._mesh_auto_next = now + 30.0
         if self.mesh and self.mesh.connected:
             on_mesh = PAGES[self.page] == "MESH"
             self.mesh.poll(2.0 if on_mesh else 15.0)
@@ -2461,13 +2472,23 @@ class App:
         now = time.monotonic()
         if force or now - self._mesh_ports_at > 1.0:
             self._mesh_ports_at = now
+            old = self.mesh_ports
             self.mesh_ports = list_serial_ports()
+            if self.mesh_ports != old and meshlink:
+                guess = meshlink.find_node_port(self.mesh_ports)       # preselect the T-Beam when it appears
+                if guess:
+                    self.mesh_port_sel = self.mesh_ports.index(guess)
             if self.mesh_port_sel >= len(self.mesh_ports):
                 self.mesh_port_sel = max(0, len(self.mesh_ports) - 1)
         return self.mesh_ports
 
     def mesh_open(self, target=None):
         M = self.mesh
+        if target == "auto":
+            target = meshlink.find_node_port(self.mesh_port_list(force=True))
+            if not target:
+                M.error = "auto: no Meshtastic node on USB yet: plug the T-Beam in, then press O"
+                return
         if target is None:
             ports = self.mesh_port_list(force=True)
             if not ports:
@@ -2494,6 +2515,7 @@ class App:
             elif low == "r":
                 self.mesh_port_list(force=True)
             elif low == "o" or is_enter(k):
+                self._mesh_hold = False
                 self.mesh_open()
             return
         nodes = M.sorted_nodes()
@@ -2501,6 +2523,7 @@ class App:
         if is_enter(k):
             self.begin_input("mesh")
         elif low == "d":
+            self._mesh_hold = True
             M.disconnect()
         elif k == curses.KEY_UP:
             self.mesh_sel = max(0, self.mesh_sel - 1)
@@ -4325,8 +4348,9 @@ def cli():
     p.add_argument("--pin", type=int, default=2, help="BCM GPIO number of the fan tach wire (default 2)")
     p.add_argument("--ppr", type=int, default=2, help="tach pulses per revolution (Noctua = 2)")
     p.add_argument("--baud", type=int, default=115200, help="default serial-console baud rate")
-    p.add_argument("--mesh", metavar="PORT|HOST", default="",
-                   help="connect the MESH page at start: a serial port (/dev/ttyACM0) or a node's Wi-Fi address (192.168.1.50)")
+    p.add_argument("--mesh", metavar="PORT|HOST|auto", default=os.environ.get("CYBERDECK_MESH", ""),
+                   help="connect the MESH page at start: 'auto' (find the T-Beam on USB), a serial port "
+                        "(/dev/ttyACM0) or a node's Wi-Fi address (192.168.1.50). Default: $CYBERDECK_MESH")
     p.add_argument("--max-rpm", type=int, default=0, help="full-scale RPM for the speed gauge (default: auto)")
     p.add_argument("--debounce", type=int, default=0, metavar="US",
                    help="ignore tach glitches shorter than this many microseconds (try 100 if RPM reads high)")

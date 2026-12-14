@@ -22,6 +22,14 @@ MARGIN="${CYBERDECK_MARGIN:-2}"
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 APP="$DIR/cyberdeck.py"
 
+# Local settings written by install-mesh.sh (e.g. CYBERDECK_MESH=auto); not in git.
+if [ -f "$DIR/cyberdeck.conf" ]; then
+    set -a
+    # shellcheck disable=SC1091
+    . "$DIR/cyberdeck.conf"
+    set +a
+fi
+
 # Already inside a desktop session or an SSH login: use this terminal, no margin.
 if [ -n "${WAYLAND_DISPLAY:-}${DISPLAY:-}${SSH_CONNECTION:-}" ]; then
     cd "$DIR" || exit 1
