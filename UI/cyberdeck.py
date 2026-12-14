@@ -10,6 +10,9 @@ CYBERDECK - a neon terminal command deck for Raspberry Pi.
   * network page with traffic graphs and gateway / uplink / DNS diagnostics
   * process monitor, stopwatch, countdown timer, notes, key generator
   * built-in shell console, event log, matrix screensaver, power menu
+  * MESH page: a Meshtastic node (T-Beam running MeshBoost) on USB or Wi-Fi -
+    chat, node list with link margin, delivery receipts, and MeshBoost's
+    battery saver / DM outbox / hop stretch controls
 
 Run it in a terminal (80x24 minimum, bigger looks better):
 
@@ -18,7 +21,8 @@ Run it in a terminal (80x24 minimum, bigger looks better):
     python3 cyberdeck.py --help     # every option
 
 Standard library only, plus lgpio for the tachometer (preinstalled on
-Raspberry Pi OS Bookworm). gpiozero is tried as a fallback.
+Raspberry Pi OS Bookworm). gpiozero is tried as a fallback. The MESH page
+lives in meshlink.py next to this file (also standard library only).
 """
 
 import argparse
@@ -41,6 +45,7 @@ import struct
 import subprocess
 import tempfile
 import termios
+import textwrap
 import threading
 import time
 import uuid
@@ -50,10 +55,15 @@ import uuid
 os.environ.setdefault("LG_WD", tempfile.gettempdir())
 os.environ.setdefault("ESCDELAY", "25")
 
+try:
+    import meshlink
+except ImportError:                     # meshlink.py missing: the MESH page explains instead of crashing
+    meshlink = None
+
 VERSION = "1.0"
 HERE = os.path.dirname(os.path.abspath(__file__))
 NOTES_FILE = os.path.join(HERE, "deck_notes.txt")
-PAGES = ["DASH", "FAN", "NET", "PROC", "TOOLS", "TERM", "PTEST", "SERIAL"]
+PAGES = ["DASH", "FAN", "NET", "PROC", "TOOLS", "TERM", "PTEST", "SERIAL", "MESH"]
 MIN_W, MIN_H = 40, 12
 BOLD = curses.A_BOLD
 
@@ -277,6 +287,13 @@ def wrap(text, width):
     if not text:
         return [""]
     return [text[i:i + width] for i in range(0, len(text), width)]
+
+
+def wordwrap(text, width):
+    """Wrap on word boundaries (long words still split) - for chat and prose."""
+    if width <= 0:
+        return []
+    return textwrap.wrap(text, width, break_long_words=True, replace_whitespace=False, drop_whitespace=True) or [""]
 
 
 ANSI_RE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]")
@@ -2051,6 +2068,14 @@ class App:
         self.wireless = Wireless(self.log)
         self.kit = Kit(self.log)
         self.serial = SerialLink(self.log, args.baud)
+        self.mesh = meshlink.MeshLink(self.log) if meshlink else None
+        self.mesh_ports = []
+        self.mesh_port_sel = 0
+        self._mesh_ports_at = 0.0
+        self.mesh_sel = 0
+        self.mesh_target = None            # None = primary channel, else a node number for DMs
+        self.mesh_scroll = 0
+        self.mesh_max_scroll = 0
         self.pentest_mode = 0
         self.pt_hits = []
         self._kit_arm = False
@@ -2089,6 +2114,8 @@ class App:
             self.log.add(f"tach: GPIO{T.pin} via {T.backend} {T.detail}, {T.ppr} pulses/rev", "ok")
         else:
             self.log.add(f"tach: GPIO{T.pin} unavailable: {T.error}", "crit")
+        if self.mesh and args.mesh:
+            self.mesh_open(args.mesh)
 
     # ---- shared bits ------------------------------------------------------
     def tach_status(self):
@@ -2214,6 +2241,11 @@ class App:
         if PAGES[self.page] in ("DASH", "PROC") and now >= self._next_proc:
             self._next_proc = now + 2.0
             self.procs.sample(self.sys.mem.get("MemTotal", 0))
+        if self.mesh and self.mesh.connected:
+            on_mesh = PAGES[self.page] == "MESH"
+            self.mesh.poll(2.0 if on_mesh else 15.0)
+            if on_mesh:
+                self.mesh.unread = 0
         if self.timer.check():
             self.alarm = True
             self.log.add("countdown timer complete", "warn")
@@ -2241,6 +2273,8 @@ class App:
         finally:
             self.tach.close()
             self.serial.close()
+            if self.mesh:
+                self.mesh.close()
 
     # ---- input --------------------------------------------------------------
     def handle_key(self, k):
@@ -2307,6 +2341,8 @@ class App:
             self.pentest_key(k, ch, low)
         elif name == "SERIAL":
             self.serial_key(k, ch, low)
+        elif name == "MESH":
+            self.mesh_key(k, ch, low)
         elif name == "TOOLS":
             if ch == " ":
                 self.sw.toggle()
@@ -2420,6 +2456,81 @@ class App:
         elif k == curses.KEY_END:
             L.scroll = 0
 
+    # ---- MESH --------------------------------------------------------------
+    def mesh_port_list(self, force=False):
+        now = time.monotonic()
+        if force or now - self._mesh_ports_at > 1.0:
+            self._mesh_ports_at = now
+            self.mesh_ports = list_serial_ports()
+            if self.mesh_port_sel >= len(self.mesh_ports):
+                self.mesh_port_sel = max(0, len(self.mesh_ports) - 1)
+        return self.mesh_ports
+
+    def mesh_open(self, target=None):
+        M = self.mesh
+        if target is None:
+            ports = self.mesh_port_list(force=True)
+            if not ports:
+                M.error = "no USB serial ports: plug the T-Beam in, then press R"
+                return
+            target = ports[self.mesh_port_sel]
+        if target.startswith("/dev/") and self.serial.connected and self.serial.port == target:
+            M.error = f"{target} is open on the SERIAL page: close it there (D) first"
+            self.log.add(f"mesh: {M.error}", "warn")
+            return
+        self.mesh_scroll = 0
+        M.connect(target)
+
+    def mesh_key(self, k, ch, low):
+        M = self.mesh
+        if M is None:
+            return
+        if not M.connected:
+            ports = self.mesh_port_list()
+            if ch == "[" and ports:
+                self.mesh_port_sel = (self.mesh_port_sel - 1) % len(ports)
+            elif ch == "]" and ports:
+                self.mesh_port_sel = (self.mesh_port_sel + 1) % len(ports)
+            elif low == "r":
+                self.mesh_port_list(force=True)
+            elif low == "o" or is_enter(k):
+                self.mesh_open()
+            return
+        nodes = M.sorted_nodes()
+        mb = M.meshboost_view()
+        if is_enter(k):
+            self.begin_input("mesh")
+        elif low == "d":
+            M.disconnect()
+        elif k == curses.KEY_UP:
+            self.mesh_sel = max(0, self.mesh_sel - 1)
+        elif k == curses.KEY_DOWN:
+            self.mesh_sel = min(max(0, len(nodes) - 1), self.mesh_sel + 1)
+        elif low == "t":
+            if self.mesh_target is None and nodes:
+                self.mesh_target = nodes[min(self.mesh_sel, len(nodes) - 1)].num
+            else:
+                self.mesh_target = None
+        elif low == "y":
+            M.request_config()
+        elif low == "w":
+            with M.lock:
+                M.messages.clear()
+            self.mesh_scroll = 0
+        elif low in ("s", "x", "j", "c") and mb:
+            cmd = {"s": "saver " + ("off" if mb["saver_on"] else "on"),
+                   "x": "outbox " + ("off" if mb["outbox_on"] else "on"),
+                   "j": "hops " + ("off" if mb["hops_on"] else "on"),
+                   "c": "outbox clear"}[low]
+            M.meshboost(cmd)
+            self.log.add(f"mesh: MeshBoost {cmd}", "info")
+        elif k == curses.KEY_PPAGE:
+            self.mesh_scroll = min(self.mesh_max_scroll, self.mesh_scroll + 10)
+        elif k == curses.KEY_NPAGE:
+            self.mesh_scroll = max(0, self.mesh_scroll - 10)
+        elif k == curses.KEY_END:
+            self.mesh_scroll = 0
+
     def begin_input(self, mode):
         self.input_mode = mode
         self.input_buf = ""
@@ -2430,6 +2541,16 @@ class App:
             if self.input_mode == "serial":
                 self.serial.send(self.input_buf)
                 self.input_buf = ""
+                return
+            if self.input_mode == "mesh":
+                text = self.input_buf.strip()
+                self.input_buf = ""
+                if text and self.mesh and self.mesh.connected:
+                    dest = self.mesh_target if self.mesh_target is not None else meshlink.BROADCAST
+                    self.mesh.send_text(text, dest)
+                    self.mesh_scroll = 0
+                elif text:
+                    self.log.add("mesh: not connected, message not sent", "warn")
                 return
             text, mode = self.input_buf.strip(), self.input_mode
             self.input_mode, self.input_buf = None, ""
@@ -2484,6 +2605,12 @@ class App:
             return
         if PAGES[self.page] == "SERIAL" and bstate & b5:
             self.serial.scroll = max(0, self.serial.scroll - 3)
+            return
+        if PAGES[self.page] == "MESH" and bstate & curses.BUTTON4_PRESSED:
+            self.mesh_scroll = min(self.mesh_max_scroll, self.mesh_scroll + 3)
+            return
+        if PAGES[self.page] == "MESH" and bstate & b5:
+            self.mesh_scroll = max(0, self.mesh_scroll - 3)
             return
         if PAGES[self.page] == "PTEST" and my == getattr(self, "pt_row", -1):
             for x0, x1, i in self.pt_hits:
@@ -2541,7 +2668,7 @@ class App:
             self.draw_header(w, bars)
             pages = [self.page_dash, self.page_fan, self.page_net,
                      self.page_proc, self.page_tools, self.page_term,
-                     self.page_pentest, self.page_serial]
+                     self.page_pentest, self.page_serial, self.page_mesh]
             pages[self.page](bars, h - 2 * bars, w)
             self.draw_footer(h, w, bars)
             if self.overlay == "help":
@@ -2553,9 +2680,10 @@ class App:
         s.refresh()
 
     def tab_label(self, i, compact):
+        badge = "•" if PAGES[i] == "MESH" and i != self.page and self.mesh and self.mesh.unread else ""
         if compact and i != self.page:
-            return f" {i + 1} "
-        return f" {i + 1}:{PAGES[i]} "
+            return f" {i + 1}{badge} "
+        return f" {i + 1}:{PAGES[i]}{badge} "
 
     def draw_header(self, w, rows=2):
         P, C, S = self.P, self.C, self.sys
@@ -2615,6 +2743,15 @@ class App:
         if S.ips:
             n = next(iter(S.ips))
             parts.append(f"{n.upper()} {S.ips[n]}")
+        M = self.mesh
+        if M and M.connected:
+            mb = M.meshboost_view()
+            seg = f"MESH {len(M.nodes) - (1 if M.my_num in M.nodes else 0)} NODES"
+            if mb and mb["link_any"]:
+                seg += f" · MARGIN {mb['margin']:+5.1f}dB"
+            if M.unread:
+                seg += f" · {M.unread} NEW MSG"
+            parts.append(seg)
         parts.append(self.ticker_phrase)
         text = "   ◆   ".join(parts) + "   ◆   "
         while len(text) < w:
@@ -2645,7 +2782,10 @@ class App:
         y = h - 1
         if self.input_mode:
             label = {"cmd": " CMD ▸ ", "note": " NOTE ▸ ", "serial": " TX ▸ "}.get(self.input_mode, " ▸ ")
-            send = self.input_mode == "serial"
+            if self.input_mode == "mesh":
+                to = "ALL" if self.mesh_target is None else self.mesh.name(self.mesh_target)
+                label = f" MSG→{to} ▸ "
+            send = self.input_mode in ("serial", "mesh")
             right = (" ENTER send · ESC done " if send else " ENTER ok · ESC cancel ") if w >= 60 else ""
             P.put(y, 0, label, C["hdr2"])
             room = w - len(label) - len(right) - 3
@@ -2665,8 +2805,12 @@ class App:
             "PTEST": [("[ ]", "SECTION"), ("S", "SCAN"), ("F", "+PORTS"), ("I", "INSTALL")],
             "SERIAL": [("[ ]", "PORT"), ("O", "OPEN"), ("D", "CLOSE"), ("ENTER", "SEND"),
                        ("B", "BAUD"), ("E", "EOL"), ("X", "HEX"), ("W", "WIPE")],
+            "MESH": ([("ENTER", "MSG"), ("↑↓", "NODE"), ("T", "DM/ALL"), ("S", "SAVER"), ("X", "OUTBOX"),
+                      ("J", "HOPS"), ("C", "CLR OUTBOX"), ("D", "CLOSE")]
+                     if self.mesh and self.mesh.connected else
+                     [("[ ]", "PORT"), ("O", "OPEN"), ("R", "RESCAN")]),
         }.get(PAGES[self.page], [])
-        hints = page_hints + [("1-8", "PAGE"), ("!", "CMD"), ("M", "MATRIX"), ("P", "POWER")]
+        hints = page_hints + [("1-9", "PAGE"), ("!", "CMD"), ("M", "MATRIX"), ("P", "POWER")]
         tail = [("?", "HELP"), ("Q", "QUIT")]
 
         def width(items):
@@ -3488,6 +3632,251 @@ class App:
         for i, (seg, kind) in enumerate(window):
             P.put(y + 1 + i, x + 2, seg, kinds.get(kind, C["txt"]))
 
+    # ---- MESH ----------------------------------------------------------------
+    def page_mesh(self, y0, h, w):
+        M = self.mesh
+        if M is None:
+            self.P.box(y0, 0, h, w, "MESH")
+            self.P.put(y0 + 1, 2, clip("meshlink.py is missing: keep it in the same folder as cyberdeck.py.", w - 4),
+                       self.C["crit"] | BOLD)
+            return
+        if not M.connected:
+            self.mesh_port_list()
+            if w >= 76:
+                side = max(28, min(40, w // 3))
+                self._mesh_ports(y0, 0, h, side)
+                self._mesh_intro(y0, side, h, w - side)
+            else:
+                ph = max(5, min(len(self.mesh_ports) + 5, h // 2))
+                self._mesh_ports(y0, 0, ph, w)
+                self._mesh_intro(y0 + ph, 0, h - ph, w)
+            return
+        mbv = M.meshboost_view()
+        if w >= 84:
+            lw = max(36, min(50, w * 2 // 5))
+            self.vstack(y0, 0, lw, h, [(4, 11 if mbv else 6, 0, False, self._mesh_boost),
+                                       (4, 6, 1, False, self._mesh_radio),
+                                       (3, 30, 2, True, self._mesh_nodes)])
+            self._mesh_chat(y0, lw, h, w - lw)
+        else:
+            # narrow screens: the chat comes first, then a compact MeshBoost box
+            self.vstack(y0, 0, w, h, [(4, 6 if mbv else 5, 1, False, self._mesh_boost),
+                                      (3, 5, 2, False, self._mesh_nodes),
+                                      (3, 6, 3, False, self._mesh_radio),
+                                      (6, 6, 0, True, self._mesh_chat)])
+
+    def _mesh_ports(self, y, x, h, w):
+        P, C, M = self.P, self.C, self.mesh
+        P.box(y, x, h, w, "NODE LINK", tag="OFFLINE", tag_attr=C["dim"])
+        iw = w - 4
+        yy = y + 1
+        if not self.mesh_ports:
+            P.put(yy, x + 2, "no USB serial ports", C["warn"])
+            P.put(yy + 1, x + 2, clip("plug the T-Beam in, then R", iw), C["dim"])
+            yy += 3
+        for i, p in enumerate(self.mesh_ports):
+            if yy >= y + h - 2:
+                break
+            here = i == self.mesh_port_sel
+            a = C["acc"] | BOLD if here else C["txt"]
+            P.put(yy, x + 2, f"{'▶' if here else ' '} {clip(p.replace('/dev/', ''), iw - 4)}", a)
+            label = meshlink.usb_label(p)
+            if label and yy + 1 < y + h - 1:
+                yy += 1
+                P.put(yy, x + 4, clip(label, iw - 2), C["dim"])
+            yy += 1
+        if M.error and yy < y + h - 1:
+            for seg in wordwrap(M.error, iw)[: max(0, y + h - 1 - yy - 1)]:
+                yy += 1
+                P.put(yy, x + 2, seg, C["crit"])
+
+    def _mesh_intro(self, y, x, h, w):
+        P, C = self.P, self.C
+        P.box(y, x, h, w, "MESH // MESHTASTIC", tag="[O] OPEN SELECTED", tag_attr=C["dim"])
+        paras = [
+            ("Plug the T-Beam into the deck by USB, pick its port and press O. The deck syncs "
+             "the node list and opens the chat.", C["txt"]),
+            ("T-Beam v1.x shows up as a CP210x or CH9102 adapter, the T-Beam Supreme as "
+             "Espressif USB JTAG.", C["dim"]),
+            ("Over Wi-Fi instead: start the deck with --mesh 192.168.x.x", C["dim"]),
+            ("With MeshBoost firmware you also get live link margin, battery time left and "
+             "switches for the saver, DM outbox and hop stretch.", C["pri"]),
+        ]
+        yy = y + 1
+        for text, a in paras:
+            for seg in wordwrap(text, w - 4):
+                if yy >= y + h - 1:
+                    return
+                P.put(yy, x + 2, seg, a)
+                yy += 1
+            yy += 1
+
+    def _mesh_radio(self, y, x, h, w):
+        P, C, M = self.P, self.C, self.mesh
+        tag, ta = ("SYNCED", C["ok"] | BOLD) if M.synced else ("SYNCING" + "." * (self.frame // 4 % 4), C["warn"])
+        P.box(y, x, h, w, "RADIO", tag=tag, tag_attr=ta)
+        iw = w - 4
+        me = M.nodes.get(M.my_num)
+        name = (me.long or me.short) if me else "?"
+        region = meshlink.REGIONS.get(M.region, str(M.region)) if M.region is not None else "?"
+        hops = f" · {M.hop_limit} hops" if M.hop_limit else ""
+        rows = [
+            ("NODE", f"{clip(name, iw - 18)}  !{M.my_num:08x}" if M.my_num else "waiting for node info", C["txt"] | BOLD),
+            ("RADIO", f"{region} · {M.preset_name} (SF{M.sf}){hops}", C["pri"]),
+            ("FW", M.fw or "?", C["txt"]),
+            ("LINK", f"{M.target.replace('/dev/', '')}  rx {M.rx_frames} tx {M.tx_frames}", C["dim"]),
+        ]
+        for i, (lab, val, a) in enumerate(rows[: max(0, h - 2)]):
+            P.put(y + 1 + i, x + 2, f"{lab:<6}", C["dim"])
+            P.put(y + 1 + i, x + 8, clip(val, iw - 6), a)
+
+    def _mesh_boost(self, y, x, h, w):
+        P, C, M = self.P, self.C, self.mesh
+        v = M.meshboost_view()
+        iw = w - 4
+        if not v:
+            P.box(y, x, h, w, "MESHBOOST", tag="NOT DETECTED", tag_attr=C["dim"])
+            msg = ("Waiting for the node..." if not M.synced else
+                   "Stock firmware: chat and nodes work. Flash MeshBoost for link margin, battery "
+                   "time left and the saver, outbox and hop switches.")
+            for i, seg in enumerate(wordwrap(msg, iw)[: max(0, h - 2)]):
+                P.put(y + 1 + i, x + 2, seg, C["dim"])
+            return
+        tag, ta = (f"v{v['version']} STALE", C["warn"]) if v["stale"] else (f"v{v['version']} LIVE", C["ok"] | BOLD)
+        P.box(y, x, h, w, "MESHBOOST", tag=tag, tag_attr=ta)
+        rows = []
+        if v["link_any"]:
+            grade = meshlink.margin_grade(v["margin"])
+            ga = C["crit"] if v["margin"] < 4 else C["warn"] if v["margin"] < 8 else C["ok"]
+            rows.append(("bar", "MARGIN", f"{v['margin']:+5.1f}dB {grade}", ga | BOLD, max(0.0, min(1.0, v["margin"] / 20.0)), ga))
+            rows.append(("txt", "SIGNAL", f"{v['rssi']}dBm  SNR {v['snr']:+.1f}dB", C["txt"]))
+            rows.append(("txt", "TREND", f"avg {v['avg']:+.1f} min {v['min']:+.1f} ({v['samples']} pkts)", C["dim"]))
+        else:
+            rows.append(("txt", "MARGIN", f"listening · floor {meshlink.demod_floor_db(v['sf'] or M.sf):.1f}dB",
+                         C["dim"]))
+        if v["has_battery"]:
+            left = ("charging" if v["charging"] else "on USB") if v["ext"] else (
+                f"~{v['minutes_left'] // 60}h{v['minutes_left'] % 60:02d}m left" if v["minutes_left"] else "learning")
+            frac = v["battery"] / 100.0
+            ba = C["crit"] if frac < 0.15 else C["warn"] if frac < 0.3 else C["ok"]
+            rows.append(("bar", "BATT", f"{v['battery']:3d}% {v['mv'] / 1000:.2f}V {left}", ba | BOLD, frac, ba))
+        else:
+            rows.append(("txt", "BATT", "no battery · external power", C["dim"]))
+        lvl = {0: "standby", 1: f"ON x{v['saver_mult']}", 2: f"DEEP x{v['saver_mult']}"}.get(v["saver_level"], "?")
+        if h < 9:
+            # compact: drop the bars and the trend, fold the three switches onto one line
+            rows = [r for r in rows if r[1] != "TREND"]
+            sw = (f"S {'auto' if v['saver_on'] else 'off'}{'/' + lvl if v['saver_level'] else ''} · "
+                  f"X {'on' if v['outbox_on'] else 'off'}({v['outbox_waiting']}) · J {'on' if v['hops_on'] else 'off'}")
+            rows.append(("txt", "SWITCH", sw, (C["acc"] | BOLD) if v["outbox_waiting"] or v["saver_level"] else C["txt"]))
+            for i, row in enumerate(rows[: max(0, h - 2)]):
+                P.put(y + 1 + i, x + 2, f"{row[1]:<7}", C["dim"])
+                P.put(y + 1 + i, x + 10, clip(row[2], iw - 8), row[3])
+            return
+        rows.append(("txt", "[S]AVER", f"{'AUTO' if v['saver_on'] else 'OFF '} · {lvl}",
+                     (C["warn"] | BOLD) if v["saver_level"] else (C["txt"] if v["saver_on"] else C["dim"])))
+        ob = f"{'ON ' if v['outbox_on'] else 'OFF'} · {v['outbox_waiting']} waiting" + ("  [C] clear" if v["outbox_waiting"] else "")
+        rows.append(("txt", "[X]OUTB", ob, (C["acc"] | BOLD) if v["outbox_waiting"] else C["txt"] if v["outbox_on"] else C["dim"]))
+        rows.append(("txt", "[J]HOPS", "stretch ON" if v["hops_on"] else "stretch OFF", C["txt"] if v["hops_on"] else C["dim"]))
+        yy = y + 1
+        for row in rows:
+            if yy >= y + h - 1:
+                break
+            P.put(yy, x + 2, f"{row[1]:<7}", C["dim"])
+            P.put(yy, x + 10, clip(row[2], iw - 8), row[3])
+            yy += 1
+            if row[0] == "bar" and yy < y + h - 1 and h >= 9:
+                P.bar(yy, x + 10, iw - 8, row[4], attr=row[5])
+                yy += 1
+
+    def _mesh_nodes(self, y, x, h, w):
+        P, C, M = self.P, self.C, self.mesh
+        nodes = M.sorted_nodes()
+        self.mesh_sel = min(self.mesh_sel, max(0, len(nodes) - 1))
+        P.box(y, x, h, w, "NODES", tag=f"{len(nodes)} heard", tag_attr=C["dim"])
+        iw, vis = w - 4, h - 2
+        if not nodes:
+            P.put(y + 1, x + 2, clip("no other nodes yet", iw), C["dim"])
+            return
+        top = max(0, min(self.mesh_sel - vis + 1, len(nodes) - vis))
+        now = time.time()
+        floor = meshlink.demod_floor_db(M.sf)
+        for i, n in enumerate(nodes[top:top + vis]):
+            idx = top + i
+            here = idx == self.mesh_sel
+            yy = y + 1 + i
+            mark = "▶" if here else ("✉" if n.num == self.mesh_target else " ")
+            hops = "--" if n.hops is None else ("d " if n.hops == 0 else f"{n.hops}h")
+            age = "" if not n.last_heard else self._ago(now - n.last_heard)
+            a = C["acc"] | BOLD if here else C["txt"]
+            P.put(yy, x + 2, f"{mark} {clip(n.label, 5):<5} {hops:>2}", a)
+            bx = x + 13
+            bw = iw - 11 - len(age) - 1
+            if n.hops == 0 and n.snr is not None and bw >= 12:
+                mg = n.snr - floor
+                ma = C["crit"] if mg < 4 else C["warn"] if mg < 8 else C["ok"]
+                txt = f"{mg:+5.1f}"
+                P.put(yy, bx, txt, ma)
+                P.bar(yy, bx + 6, bw - 6, max(0.0, min(1.0, mg / 20.0)), attr=ma)
+            elif bw >= 6:
+                P.put(yy, bx, clip("via mesh" if not n.via_mqtt else "via MQTT", bw), C["dim"])
+            P.put(yy, x + w - 2 - len(age), age, C["dim"])
+
+    @staticmethod
+    def _ago(sec):
+        sec = max(0, int(sec))
+        if sec < 60:
+            return f"{sec}s"
+        if sec < 3600:
+            return f"{sec // 60}m"
+        if sec < 86400:
+            return f"{sec // 3600}h"
+        return f"{sec // 86400}d"
+
+    def _mesh_chat(self, y, x, h, w):
+        P, C, M = self.P, self.C, self.mesh
+        to = ("ALL · " + (M.channels.get(0) or M.preset_name)) if self.mesh_target is None else f"DM {M.name(self.mesh_target)}"
+        tag, ta = (f"SCROLLED -{self.mesh_scroll}", C["warn"]) if self.mesh_scroll else (f"TO: {to}", C["acc"] | BOLD)
+        P.box(y, x, h, w, "MESSAGES", tag=tag, tag_attr=ta)
+        iw, vis = w - 4, h - 2
+        mb = M.meshboost_view()
+        disp = []
+        for m in M.message_list():
+            ts = time.strftime("%H:%M", time.localtime(m.t))
+            if m.mine:
+                dest = "" if m.to == meshlink.BROADCAST else f"→{M.name(m.to)} "
+                st = m.status
+                if st.startswith("failed") and "max retries" in st and mb and mb["outbox_on"] and mb["outbox_waiting"]:
+                    st = "held in outbox, retries when they're heard"
+                icon = {"sending": "…", "sent": "✓", "delivered": "✓✓"}.get(st, "✗" if st.startswith(("failed", "not")) else "·")
+                head, a = f"{ts} ME {dest}» ", C["acc"]
+                sa = C["ok"] if st == "delivered" else C["crit"] if icon == "✗" else C["dim"]
+                for seg in wordwrap(head + m.text, iw):
+                    disp.append((seg, a | BOLD))
+                disp.append((f"      {icon} {st}", sa))
+            else:
+                dm = m.to != meshlink.BROADCAST
+                frm = M.name(m.frm)
+                meta = []
+                if m.hops is not None:
+                    meta.append("direct" if m.hops == 0 else f"{m.hops} hop{'s' if m.hops != 1 else ''}")
+                if m.snr is not None and m.hops == 0:
+                    meta.append(f"{m.snr - meshlink.demod_floor_db(M.sf):+.0f}dB margin")
+                head = f"{ts} {frm}{' (DM)' if dm else ''} › "
+                for seg in wordwrap(head + m.text, iw):
+                    disp.append((seg, C["pri"] | BOLD if dm else C["txt"]))
+                if meta and iw > 20:
+                    disp.append(("      " + " · ".join(meta), C["dim"]))
+        if not disp:
+            disp = [(seg, C["dim"]) for seg in wordwrap(
+                "No messages yet. Press ENTER to write one. T switches between the channel and a DM "
+                "to the node selected in NODES.", iw)]
+        self.mesh_max_scroll = max(0, len(disp) - vis)
+        self.mesh_scroll = min(self.mesh_scroll, self.mesh_max_scroll)
+        end = len(disp) - self.mesh_scroll
+        for i, (seg, a) in enumerate(disp[max(0, end - vis):end]):
+            P.put(y + 1 + i, x + 2, clip(seg, iw), a)
+
     # ---- overlays ------------------------------------------------------------
     def panel(self, title, lines, attr=None):
         P = self.P
@@ -3506,7 +3895,7 @@ class App:
         hd, tx, dm = C["acc"] | BOLD, C["txt"], C["dim"]
         self.panel("HELP // KEYMAP", [
             ("GLOBAL", hd),
-            ("1-8  TAB  ← →    switch page (or click/tap a tab)", tx),
+            ("1-9  TAB  ← →    switch page (or click/tap a tab)", tx),
             ("! or :           run a shell command", tx),
             ("M                matrix screensaver", tx),
             ("P                power menu (reboot / shutdown)", tx),
@@ -3523,6 +3912,9 @@ class App:
             ("PTEST  [ ] section · S scan · F host+ports · I install kit", tx),
             ("SERIAL [ ] port · O open · D close · ENTER send a line", tx),
             ("       B baud · E line-ending · X hex/ascii · W wipe", tx),
+            ("MESH   [ ] port · O open · D close · ENTER message", tx),
+            ("       ↑↓ node · T DM selected/ALL · Y resync · W wipe", tx),
+            ("       MeshBoost: S saver · X outbox · J hops · C clear", tx),
             ("", tx),
             ("press any key to close", dm),
         ])
@@ -3922,6 +4314,8 @@ def main(stdscr, args):
     app = App(stdscr, args)
     if not args.no_boot and not boot_sequence(app):
         app.tach.close()          # quit from the title screen
+        if app.mesh:
+            app.mesh.close()
         return
     app.run()
 
@@ -3931,6 +4325,8 @@ def cli():
     p.add_argument("--pin", type=int, default=2, help="BCM GPIO number of the fan tach wire (default 2)")
     p.add_argument("--ppr", type=int, default=2, help="tach pulses per revolution (Noctua = 2)")
     p.add_argument("--baud", type=int, default=115200, help="default serial-console baud rate")
+    p.add_argument("--mesh", metavar="PORT|HOST", default="",
+                   help="connect the MESH page at start: a serial port (/dev/ttyACM0) or a node's Wi-Fi address (192.168.1.50)")
     p.add_argument("--max-rpm", type=int, default=0, help="full-scale RPM for the speed gauge (default: auto)")
     p.add_argument("--debounce", type=int, default=0, metavar="US",
                    help="ignore tach glitches shorter than this many microseconds (try 100 if RPM reads high)")

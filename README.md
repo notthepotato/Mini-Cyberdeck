@@ -2,7 +2,8 @@
 
 A neon, keyboard-driven terminal command deck for a Raspberry Pi: a live
 Noctua fan tachometer on GPIO2, system dashboards, a recon & reference
-console, a USB serial terminal, and a pile of tools — all in one TUI that
+console, a USB serial terminal, a Meshtastic mesh-radio dashboard, and a pile
+of tools — all in one TUI that
 runs on anything from a 40×12 window to a full-screen monitor. On screen it
 boots up as **CYBERDECK**.
 
@@ -24,9 +25,9 @@ Printables: <https://www.printables.com/model/1882946-mini-cyber-deck>
 |---|---|
 | ![Kit inventory](docs/05_kit.png) | ![Serial console](docs/06_serial.png) |
 
-| Tools (stopwatch · timer · notes · keygen) | |
+| Tools (stopwatch · timer · notes · keygen) | Mesh radio (Meshtastic / MeshBoost) |
 |---|---|
-| ![Tools](docs/07_tools.png) | |
+| ![Tools](docs/07_tools.png) | ![Mesh radio](docs/08_mesh.png) |
 
 ## Pictures 
 
@@ -87,7 +88,9 @@ The Pi is powered through its **5 V GPIO pins**, not the USB-C port.
 | 20 | 3D-printed parts | mounting plates / bezel / internal frame | 1 set |  | fit inside the hard case |
 
 **Plug-in devices (optional, not part of the deck):** the SERIAL tab talks to a
-Bus Pirate, M5Stack Cardputer, Arduino/ESP32 or any USB-UART adapter; the PTEST
+Bus Pirate, M5Stack Cardputer, Arduino/ESP32 or any USB-UART adapter; the MESH
+tab talks to a Meshtastic node such as a LILYGO T-Beam (ideally running
+[MeshBoost](https://github.com/notthepotato/MeshBoost)); the PTEST
 field kit can use a monitor-mode USB Wi-Fi adapter, a USB-Ethernet adapter, a
 logic analyzer or an RTL-SDR.
 
@@ -210,6 +213,7 @@ and make sure it can supply the Pi's draw (a Pi 5 can pull up to ~5 A).
 | 6   | TERM  | Run shell commands with **!**, plus an event log of alerts and actions |
 | 7   | PTEST | Recon & reference console for your own systems (see below) |
 | 8   | SERIAL| Serial terminal for USB devices like a Bus Pirate or Cardputer (see below) |
+| 9   | MESH  | Meshtastic node dashboard: chat, nodes with link margin, MeshBoost controls (see below) |
 
 Global keys: **Tab** or the arrows switch pages, **M** starts the matrix screensaver,
 **P** opens the power menu (reboot/shutdown), **?** shows help, **Q** quits.
@@ -264,6 +268,42 @@ Arduino, ESP32, FTDI cable — anything that shows up as USB serial. It auto-lis
 If a port says *permission denied*, add yourself to the serial group once:
 `sudo usermod -aG dialout $USER`, then log out and back in.
 
+## MESH — Meshtastic node dashboard (page 9)
+
+Plug a Meshtastic node into the deck by USB, and the deck becomes its screen and
+keyboard. It's built for a LILYGO T-Beam running
+[MeshBoost](https://github.com/notthepotato/MeshBoost), but any Meshtastic node
+works. It speaks the Meshtastic API directly (`meshlink.py`, standard library
+only), so there's nothing to pip install.
+
+* **MESSAGES** — the primary channel, plus DMs. Your messages show a receipt:
+  **✓** a neighbor relayed it, **✓✓** the other node confirmed it, **✗** it
+  failed. With MeshBoost, a failed DM that's held in the outbox flips to **✓✓**
+  when it's delivered later.
+* **NODES** — everyone the node has heard, direct neighbors first. Each one shows
+  its hop count and age, and direct neighbors get their **link margin**: how
+  many dB of fade the link can take before packets stop decoding, measured
+  against the real decode floor of your modem preset.
+* **RADIO** — node name and ID, region, preset, hop limit and firmware.
+* **MESHBOOST** — live link margin with its average and worst value, battery
+  level and estimated time left, and the battery saver, DM outbox and hop
+  stretch switches. On stock firmware this box says so and the rest still works.
+
+| Key | Does |
+|-----|------|
+| **[** / **]**, **O** | pick the node's port and open it (**R** rescans) |
+| **Enter** | write a message (Enter sends, Esc leaves) |
+| **↑↓** | select a node · **T** DM the selected node / back to the channel |
+| **S** · **X** · **J** | MeshBoost: battery saver · DM outbox · hop stretch on/off |
+| **C** | clear MeshBoost's outbox |
+| **D** | disconnect · **Y** resync · **W** wipe the chat · **PgUp/PgDn** scroll |
+
+Connect at startup with `--mesh /dev/ttyACM0`. If the node has Wi-Fi on, use
+`--mesh 192.168.1.50` instead (Meshtastic's TCP API, port 4403). A T-Beam v1.x
+appears as a CP210x or CH9102 USB adapter (`/dev/ttyACM0` or `/dev/ttyUSB0`).
+The Supreme appears as Espressif USB JTAG. Don't have the same port open on the
+SERIAL page at the same time.
+
 A red alert bar flashes if the fan stalls (no pulses for 3 seconds),
 the CPU passes 80°C, or the Pi reports under-voltage.
 
@@ -274,6 +314,7 @@ the CPU passes 80°C, or the Pi reports under-voltage.
     --saver 10         matrix screensaver after 10 idle minutes
     --pin 18           tach on a different GPIO
     --baud 115200      default baud for the SERIAL tab
+    --mesh /dev/ttyACM0   connect the MESH tab at start (or a node's Wi-Fi IP)
     --margin 3         inset the UI by N cells (for displays that crop the edge)
     --no-mouse         keep normal text selection in the terminal
 
@@ -290,5 +331,9 @@ the CPU passes 80°C, or the Pi reports under-voltage.
   It tries `systemctl` then `sudo`; if both are blocked it shows the error in
   the menu. Run `sudo systemctl reboot` from the TERM tab to confirm it works,
   or enable passwordless sudo for the first user.
+* **MESH stays on SYNCING**: another program (the SERIAL tab, the Meshtastic
+  CLI, a web client) has the node's port open. Close it, then press **D** and
+  **O**. If the port says *permission denied*, run the same `dialout` fix as
+  SERIAL.
 * **"Install all" in KIT sits on "working"**: apt can be slow or waiting on the
   package lock; press **I** again to cancel. It also gives up after 30 minutes.
