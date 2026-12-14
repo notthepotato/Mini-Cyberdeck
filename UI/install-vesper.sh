@@ -8,8 +8,10 @@
 #   2. downloads VESPER from github.com/notthepotato/Vesper (or updates it)
 #   3. runs VESPER's own installer (Python packages + the vesper service)
 #   4. logs VESPER in to your Claude Pro account (a link you can finish on your phone)
-#   5. decides who can reach it (just the deck, or your iPhone too) and starts it
-#   6. points the CYBERDECK page at it
+#   5. optionally sets up the on-device brain (Ollama + an abliterated Qwen3.5), so everyday
+#      questions are answered on the deck and don't count toward your Claude plan
+#   6. decides who can reach it (just the deck, or your iPhone too) and starts it
+#   7. points the CYBERDECK page at it
 #
 # VESPER lives in ~/Vesper (set VESPER_DIR to put it somewhere else).
 # Undo: sudo systemctl disable --now vesper, delete ~/Vesper, and remove the
@@ -50,7 +52,7 @@ fi
 say "== CYBERDECK VESPER add-on =="
 
 # -- 1 ----------------------------------------------------------------------------
-say "[1/6] Checking files and system..."
+say "[1/7] Checking files and system..."
 for f in cyberdeck.py vesperlink.py; do
     if [ ! -f "$DIR/$f" ]; then
         say "      $f is missing from $DIR. Copy it from the repo's UI folder (git pull), then re-run."
@@ -70,7 +72,7 @@ if ! command -v git >/dev/null 2>&1; then
 fi
 
 # -- 2 ----------------------------------------------------------------------------
-say "[2/6] Getting VESPER..."
+say "[2/7] Getting VESPER..."
 FIRST_INSTALL=1
 [ -f "$VDIR/.env" ] && FIRST_INSTALL=0
 if [ -d "$VDIR/.git" ]; then
@@ -92,7 +94,7 @@ else
 fi
 
 # -- 3 ----------------------------------------------------------------------------
-say "[3/6] Installing VESPER (Python packages, vesper service)..."
+say "[3/7] Installing VESPER (Python packages, vesper service)..."
 say "      this takes a few minutes the first time; it may ask for your sudo password"
 if ! (cd "$VDIR" && bash install.sh >/tmp/vesper-install.log 2>&1); then
     say "      VESPER's installer failed. Last lines of /tmp/vesper-install.log:"
@@ -102,7 +104,7 @@ fi
 say "      done ($(grep -m1 'Claude Code CLI' /tmp/vesper-install.log | sed 's/^ *//'))"
 
 # -- 4 ----------------------------------------------------------------------------
-say "[4/6] Claude login..."
+say "[4/7] Claude login..."
 LOGGED_IN=0
 if [ -n "$(env_value CLAUDE_CODE_OAUTH_TOKEN)" ]; then
     LOGGED_IN=1
@@ -125,7 +127,26 @@ else
 fi
 
 # -- 5 ----------------------------------------------------------------------------
-say "[5/6] Network and service..."
+say "[5/7] On-device brain..."
+local_model="$(env_value VESPER_LOCAL_MODEL)"
+mem_gb="$(awk '/MemTotal/ {printf "%.1f", $2 / 1048576}' /proc/meminfo)"
+if [ -n "$local_model" ]; then
+    say "      using $local_model; brain mode $(env_value VESPER_BRAIN || true)"
+    if ask "      Update Ollama and the model? [y/N]" n; then
+        (cd "$VDIR" && bash local.sh) || say "      local model setup didn't finish; re-run: bash $VDIR/local.sh"
+    fi
+else
+    say "      A small abliterated Qwen3.5 running on the deck answers chat, weather, printers and"
+    say "      notes for free and offline; Claude only gets what it can't handle. ${mem_gb} GB RAM here:"
+    say "      the 4B model needs 8 GB (the 2B fits in 4 GB). It downloads a few GB once."
+    if ask "      Set it up now? [Y/n]" y; then
+        (cd "$VDIR" && bash local.sh) || say "      local model setup didn't finish; re-run: bash $VDIR/local.sh"
+    else
+        say "      skipped; everything goes to Claude (run bash $VDIR/local.sh any time)"
+    fi
+fi
+
+say "[6/7] Network and service..."
 host_now="$(env_value VESPER_HOST)"
 default=n
 [ "$FIRST_INSTALL" = 0 ] && [ "$host_now" = "0.0.0.0" ] && default=y
@@ -163,13 +184,14 @@ else
     say "      couldn't start the service; check: journalctl -u vesper -n 30"
 fi
 
-if [ "$LOGGED_IN" = 1 ] && ask "      Send VESPER a quick test message now? [Y/n]" y; then
+if { [ "$LOGGED_IN" = 1 ] || [ -n "$(env_value VESPER_LOCAL_MODEL)" ]; } &&
+    ask "      Send VESPER a quick test message now? [Y/n]" y; then
     (cd "$VDIR" && .venv/bin/python -m vesper.cli "Say hello in under ten words." 2>/dev/null) | sed 's/^/      /' ||
         say "      the test didn't work; see Troubleshooting in $VDIR/README.md"
 fi
 
 # -- 6 ----------------------------------------------------------------------------
-say "[6/6] CYBERDECK page..."
+say "[7/7] CYBERDECK page..."
 touch "$CONF"
 sed -i '/^CYBERDECK_VESPER=/d' "$CONF"
 echo "CYBERDECK_VESPER=$VDIR" >> "$CONF"

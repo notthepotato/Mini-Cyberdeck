@@ -21,6 +21,7 @@ import urllib.error
 import urllib.request
 
 SEARCH_DIRS = ("~/Vesper", "~/VESPER", "~/vesper")
+BRAIN_LABELS = {"instant": "instant", "local": "on-device", "claude": "claude"}
 ASK_TIMEOUT = 150          # seconds; a web search plus a few tool calls can take a while
 STATUS_TIMEOUT = 4
 
@@ -53,14 +54,15 @@ def env_get(env, name, default=""):
 
 
 class Msg:
-    __slots__ = ("t", "who", "text", "meta", "err")
+    __slots__ = ("t", "who", "text", "meta", "err", "brain")
 
-    def __init__(self, who, text, meta="", err=False):
+    def __init__(self, who, text, meta="", err=False, brain=None):
         self.t = time.time()
         self.who = who            # "me", "ai" or "sys"
         self.text = text
         self.meta = meta
         self.err = err
+        self.brain = brain        # who answered: instant, local or claude (newer VESPER only)
 
 
 class VesperLink:
@@ -218,15 +220,20 @@ class VesperLink:
         try:
             r = self._request("POST", "/ask", {"text": text}, timeout=ASK_TIMEOUT)
             meta = []
+            if r.get("brain") in BRAIN_LABELS:
+                meta.append(BRAIN_LABELS[r["brain"]])
             if r.get("seconds") is not None:
                 meta.append(f"{r['seconds']:.1f}s")
             if r.get("cost_usd") is not None:
                 meta.append(f"${r['cost_usd']:.4f}")
             if r.get("new_conversation"):
                 meta.append("new conversation")
+            if r.get("routed"):
+                meta.append(str(r["routed"]))
             if r.get("error"):
                 meta.append("error: " + str(r["error"]))
-            self._add(Msg("ai", str(r.get("reply") or "(no reply)"), " · ".join(meta), err=bool(r.get("error"))))
+            self._add(Msg("ai", str(r.get("reply") or "(no reply)"), " · ".join(meta), err=bool(r.get("error")),
+                          brain=r.get("brain")))
             self.online = True
         except (urllib.error.URLError, OSError, ValueError) as e:
             self._add(Msg("sys", self._explain(e), err=True))

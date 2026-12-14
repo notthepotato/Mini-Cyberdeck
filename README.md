@@ -326,19 +326,25 @@ SERIAL page at the same time.
 
 ## VESPER — AI assistant (page 0)
 
-[VESPER](https://github.com/notthepotato/Vesper) is my own assistant with Claude
-as the brain: questions, web search, weather, my Klipper printers' status, and
-notes it remembers. It runs on the deck as a service, on a Claude Pro plan (no
-API key), and my iPhone can talk to the same brain from anywhere with a Siri
-Shortcut over Tailscale. This page is its chat screen. It talks to VESPER's
+[VESPER](https://github.com/notthepotato/Vesper) is my own assistant:
+questions, web search, weather, my Klipper printers' status, and notes it
+remembers. It runs on the deck as a service, and my iPhone can talk to the same
+brain from anywhere with a Siri Shortcut over Tailscale. Everyday questions are
+answered on the deck by a local model (an abliterated Qwen3.5 in Ollama), so
+they're free and work offline; only questions that need the web or real smarts
+go to Claude on a Pro plan (no API key). This page is its chat screen. It talks to VESPER's
 HTTP API (`vesperlink.py`, standard library only) on a background thread, so
 the deck never freezes while it thinks.
 
-* **VESPER** box — online/offline, the service state, model, whether a
-  conversation is open, how long the last reply took (and its estimated cost;
-  on Pro it only counts toward your usage limits), saved notes, and what it can
-  do (tools, printers).
-* **COMMS** — the conversation. Follow-ups within 10 minutes keep context.
+* **VESPER** box — online/offline, the service state, the brain mode and
+  whether the local model is up, how many answers came from the local model,
+  from plain code ("instant") and from Claude, the last reply's time (and its
+  estimated cost when Claude answered; on Pro that only counts toward your usage
+  limits), saved notes, and what it can do (tools, printers).
+* **COMMS** — the conversation. Under each reply: who answered (instant,
+  on-device or claude) and, for Claude, why it was sent there. Follow-ups within
+  10 minutes keep context. Start a message with "ask Claude" to send it straight
+  to Claude.
 
 | Key | Does |
 |-----|------|
@@ -350,8 +356,9 @@ the deck never freezes while it thinks.
 **Set it up in one go:** `bash UI/install-vesper.sh` (it's also step 5 of
 `install-autostart.sh`). It downloads VESPER to `~/Vesper`, installs it,
 walks you through the Claude login (a link you can finish on your phone),
-asks whether your iPhone should reach it too, starts the `vesper` service and
-points this page at it. Re-run it any time to update VESPER. VESPER needs a
+offers to set up the local model (Ollama plus a 4B model on an 8 GB Pi, 2B on
+4 GB; a few GB to download once), asks whether your iPhone should reach it too,
+starts the `vesper` service and points this page at it. Re-run it any time to update VESPER. VESPER needs a
 64-bit OS (64-bit Raspberry Pi OS on the Pi 5).
 
 The page finds VESPER in `~/Vesper` on its own. `--vesper /path` (or

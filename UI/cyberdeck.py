@@ -4052,7 +4052,20 @@ class App:
         if svc:
             rows.append(("SERVICE", svc, C["ok"] if svc == "active" else C["warn"] | BOLD))
         if s:
-            rows.append(("MODEL", f"{s.get('model', '?')} · {s.get('effort', '?')} effort", C["txt"]))
+            mode = s.get("brain_mode")
+            if mode:
+                lm = (s.get("local_model") or "").split("/")[-1]
+                up = s.get("local_up")
+                if mode == "claude" or not lm:
+                    rows.append(("BRAIN", "claude only", C["txt"]))
+                else:
+                    state = "up" if up else "DOWN" if up is False else "?"
+                    rows.append(("BRAIN", f"{mode} · {lm} {state}",
+                                 C["ok"] if up else C["crit"] | BOLD if up is False else C["txt"]))
+                    if s.get("local_error") and not up:
+                        rows.append(("LOCAL", s["local_error"], C["warn"]))
+            if mode != "local":
+                rows.append(("CLAUDE", f"{s.get('model', '?')} · {s.get('effort', '?')} effort", C["txt"]))
             if s.get("session_active"):
                 idle = s.get("idle_seconds") or 0
                 rows.append(("CHAT", f"open · idle {self._ago(idle)}", C["acc"]))
@@ -4063,7 +4076,16 @@ class App:
                 last.append(f"{s['last_seconds']:.1f}s")
             if s.get("last_cost_usd") is not None:
                 last.append(f"${s['last_cost_usd']:.4f}")
-            rows.append(("ASKS", f"{s.get('asks', 0)}" + (f" · last {' '.join(last)}" if last else ""), C["txt"]))
+            if s.get("last_brain"):
+                last.append(vesperlink.BRAIN_LABELS.get(s["last_brain"], s["last_brain"]))
+            ans = s.get("answered")
+            if ans:
+                rows.append(("ANSWERED", " · ".join(f"{ans[k]} {k}" for k in ("local", "instant", "claude")
+                                                    if ans.get(k)), C["txt"]))
+            else:
+                rows.append(("ASKS", str(s.get("asks", 0)), C["txt"]))
+            if last:
+                rows.append(("LAST", " · ".join(last), C["dim"]))
             rows.append(("NOTES", f"{s.get('notes', 0)} saved", C["txt"]))
             tools = ["weather"] + (["web"] if s.get("web_search") else []) + list(s.get("printers") or [])
             rows.append(("TOOLS", " · ".join(tools), C["dim"]))
@@ -4094,6 +4116,8 @@ class App:
         tries = ["what's the weather?", "weather in Tokyo tomorrow?"]
         tries += [f"how's the {p} doing?" for p in (s.get("printers") or [])[:2]]
         tries += ["remember the 0.6 nozzle is on", "what do you remember?"]
+        if s.get("brain_mode") == "auto":
+            tries.append("ask Claude to explain PID tuning")
         if s.get("web_search"):
             tries.append("any Klipper news this week?")
         if V.online and y + h - 1 - yy >= 4:
