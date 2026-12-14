@@ -13,6 +13,8 @@ CYBERDECK - a neon terminal command deck for Raspberry Pi.
   * MESH page: a Meshtastic node (T-Beam running MeshBoost) on USB or Wi-Fi -
     chat, node list with link margin, delivery receipts, and MeshBoost's
     battery saver / DM outbox / hop stretch controls
+  * VESPER page: chat with VESPER, the deck's Claude-powered assistant
+    (github.com/notthepotato/Vesper), and see whether it's up
 
 Run it in a terminal (80x24 minimum, bigger looks better):
 
@@ -22,7 +24,8 @@ Run it in a terminal (80x24 minimum, bigger looks better):
 
 Standard library only, plus lgpio for the tachometer (preinstalled on
 Raspberry Pi OS Bookworm). gpiozero is tried as a fallback. The MESH page
-lives in meshlink.py next to this file (also standard library only).
+lives in meshlink.py and the VESPER page in vesperlink.py, next to this file
+(both standard library only).
 """
 
 import argparse
@@ -59,11 +62,15 @@ try:
     import meshlink
 except ImportError:                     # meshlink.py missing: the MESH page explains instead of crashing
     meshlink = None
+try:
+    import vesperlink
+except ImportError:
+    vesperlink = None
 
 VERSION = "1.0"
 HERE = os.path.dirname(os.path.abspath(__file__))
 NOTES_FILE = os.path.join(HERE, "deck_notes.txt")
-PAGES = ["DASH", "FAN", "NET", "PROC", "TOOLS", "TERM", "PTEST", "SERIAL", "MESH"]
+PAGES = ["DASH", "FAN", "NET", "PROC", "TOOLS", "TERM", "PTEST", "SERIAL", "MESH", "VESPER"]
 MIN_W, MIN_H = 40, 12
 BOLD = curses.A_BOLD
 
@@ -119,6 +126,9 @@ LOGO = {
     "R": ("█████ ", "██  ██", "█████ ", "██ ██ ", "██  ██"),
     "D": ("█████ ", "██  ██", "██  ██", "██  ██", "█████ "),
     "K": ("██  ██", "██ ██ ", "████  ", "██ ██ ", "██  ██"),
+    "V": ("██  ██", "██  ██", "██  ██", " ████ ", "  ██  "),
+    "S": (" █████", "██    ", " ████ ", "    ██", "█████ "),
+    "P": ("█████ ", "██  ██", "█████ ", "██    ", "██    "),
 }
 
 ROTOR = [("  │  ", "──●──", "  │  "),
@@ -2078,6 +2088,9 @@ class App:
         self.mesh_max_scroll = 0
         self._mesh_auto_next = 0.0
         self._mesh_hold = False            # D pressed: don't auto-reconnect until O
+        self.vesper = vesperlink.VesperLink(self.log, getattr(args, "vesper", "")) if vesperlink else None
+        self.vesper_scroll = 0
+        self.vesper_max_scroll = 0
         self.pentest_mode = 0
         self.pt_hits = []
         self._kit_arm = False
@@ -2257,6 +2270,12 @@ class App:
             self.mesh.poll(2.0 if on_mesh else 15.0)
             if on_mesh:
                 self.mesh.unread = 0
+        V = self.vesper
+        if V and V.configured:
+            on_vesper = PAGES[self.page] == "VESPER"
+            V.poll(3.0 if on_vesper else 30.0)
+            if on_vesper:
+                V.unread = 0
         if self.timer.check():
             self.alarm = True
             self.log.add("countdown timer complete", "warn")
@@ -2319,8 +2338,8 @@ class App:
             return
         ch = k if isinstance(k, str) else ""
         low = ch.lower()
-        if ch and ch.isdigit() and 1 <= int(ch) <= len(PAGES):
-            self.page = int(ch) - 1
+        if ch and ch.isdigit() and 1 <= (int(ch) or 10) <= len(PAGES):
+            self.page = (int(ch) or 10) - 1          # 1-9, and 0 for the tenth page
         elif ch == "\t" or k == curses.KEY_RIGHT:
             self.page = (self.page + 1) % len(PAGES)
         elif k in (curses.KEY_BTAB, curses.KEY_LEFT):
@@ -2354,6 +2373,8 @@ class App:
             self.serial_key(k, ch, low)
         elif name == "MESH":
             self.mesh_key(k, ch, low)
+        elif name == "VESPER":
+            self.vesper_key(k, ch, low)
         elif name == "TOOLS":
             if ch == " ":
                 self.sw.toggle()
@@ -2554,6 +2575,36 @@ class App:
         elif k == curses.KEY_END:
             self.mesh_scroll = 0
 
+    def vesper_key(self, k, ch, low):
+        V = self.vesper
+        if V is None:
+            return
+        if low == "r":
+            V.configure()                  # picks up a fresh install or a new token
+            V.poll_now()
+            self.log.add(f"vesper: {V.state().lower()}" + (f" ({V.why})" if V.why else ""), "info")
+            return
+        if not V.configured:
+            return
+        if is_enter(k):
+            self.begin_input("vesper")
+        elif low == "n":
+            V.reset()
+            self.vesper_scroll = 0
+        elif low == "w":
+            V.clear()
+            self.vesper_scroll = 0
+        elif k == curses.KEY_UP:
+            self.vesper_scroll = min(self.vesper_max_scroll, self.vesper_scroll + 1)
+        elif k == curses.KEY_DOWN:
+            self.vesper_scroll = max(0, self.vesper_scroll - 1)
+        elif k == curses.KEY_PPAGE:
+            self.vesper_scroll = min(self.vesper_max_scroll, self.vesper_scroll + 10)
+        elif k == curses.KEY_NPAGE:
+            self.vesper_scroll = max(0, self.vesper_scroll - 10)
+        elif k == curses.KEY_END:
+            self.vesper_scroll = 0
+
     def begin_input(self, mode):
         self.input_mode = mode
         self.input_buf = ""
@@ -2564,6 +2615,19 @@ class App:
             if self.input_mode == "serial":
                 self.serial.send(self.input_buf)
                 self.input_buf = ""
+                return
+            if self.input_mode == "vesper":
+                text = self.input_buf.strip()
+                V = self.vesper
+                if not text:
+                    return
+                if not (V and V.configured):
+                    self.log.add("vesper: not set up, message not sent", "warn")
+                elif V.ask(text):
+                    self.input_buf = ""
+                    self.vesper_scroll = 0
+                else:
+                    self.log.add("vesper: still answering the last one", "info")
                 return
             if self.input_mode == "mesh":
                 text = self.input_buf.strip()
@@ -2635,6 +2699,12 @@ class App:
         if PAGES[self.page] == "MESH" and bstate & b5:
             self.mesh_scroll = max(0, self.mesh_scroll - 3)
             return
+        if PAGES[self.page] == "VESPER" and bstate & curses.BUTTON4_PRESSED:
+            self.vesper_scroll = min(self.vesper_max_scroll, self.vesper_scroll + 3)
+            return
+        if PAGES[self.page] == "VESPER" and bstate & b5:
+            self.vesper_scroll = max(0, self.vesper_scroll - 3)
+            return
         if PAGES[self.page] == "PTEST" and my == getattr(self, "pt_row", -1):
             for x0, x1, i in self.pt_hits:
                 if x0 <= mx < x1:
@@ -2691,7 +2761,7 @@ class App:
             self.draw_header(w, bars)
             pages = [self.page_dash, self.page_fan, self.page_net,
                      self.page_proc, self.page_tools, self.page_term,
-                     self.page_pentest, self.page_serial, self.page_mesh]
+                     self.page_pentest, self.page_serial, self.page_mesh, self.page_vesper]
             pages[self.page](bars, h - 2 * bars, w)
             self.draw_footer(h, w, bars)
             if self.overlay == "help":
@@ -2703,10 +2773,12 @@ class App:
         s.refresh()
 
     def tab_label(self, i, compact):
-        badge = "•" if PAGES[i] == "MESH" and i != self.page and self.mesh and self.mesh.unread else ""
+        unread = {"MESH": self.mesh and self.mesh.unread, "VESPER": self.vesper and self.vesper.unread}
+        badge = "•" if i != self.page and unread.get(PAGES[i]) else ""
+        key = (i + 1) % 10                    # the tenth tab is key 0
         if compact and i != self.page:
-            return f" {i + 1}{badge} "
-        return f" {i + 1}:{PAGES[i]}{badge} "
+            return f" {key}{badge} "
+        return f" {key}:{PAGES[i]}{badge} "
 
     def draw_header(self, w, rows=2):
         P, C, S = self.P, self.C, self.sys
@@ -2775,6 +2847,12 @@ class App:
             if M.unread:
                 seg += f" · {M.unread} NEW MSG"
             parts.append(seg)
+        V = self.vesper
+        if V and V.configured and V.online is not None:
+            seg = f"{V.name} {V.state()}"
+            if V.unread:
+                seg += f" · {V.unread} NEW REPL{'Y' if V.unread == 1 else 'IES'}"
+            parts.append(seg)
         parts.append(self.ticker_phrase)
         text = "   ◆   ".join(parts) + "   ◆   "
         while len(text) < w:
@@ -2808,7 +2886,9 @@ class App:
             if self.input_mode == "mesh":
                 to = "ALL" if self.mesh_target is None else self.mesh.name(self.mesh_target)
                 label = f" MSG→{to} ▸ "
-            send = self.input_mode in ("serial", "mesh")
+            elif self.input_mode == "vesper":
+                label = f" ASK {self.vesper.name if self.vesper else 'VESPER'} ▸ "
+            send = self.input_mode in ("serial", "mesh", "vesper")
             right = (" ENTER send · ESC done " if send else " ENTER ok · ESC cancel ") if w >= 60 else ""
             P.put(y, 0, label, C["hdr2"])
             room = w - len(label) - len(right) - 3
@@ -2832,8 +2912,10 @@ class App:
                       ("J", "HOPS"), ("C", "CLR OUTBOX"), ("D", "CLOSE")]
                      if self.mesh and self.mesh.connected else
                      [("[ ]", "PORT"), ("O", "OPEN"), ("R", "RESCAN")]),
+            "VESPER": ([("ENTER", "ASK"), ("N", "NEW CHAT"), ("W", "WIPE"), ("R", "RECHECK"), ("PGUP/DN", "SCROLL")]
+                       if self.vesper and self.vesper.configured else [("R", "RECHECK")]),
         }.get(PAGES[self.page], [])
-        hints = page_hints + [("1-9", "PAGE"), ("!", "CMD"), ("M", "MATRIX"), ("P", "POWER")]
+        hints = page_hints + [("0-9", "PAGE"), ("!", "CMD"), ("M", "MATRIX"), ("P", "POWER")]
         tail = [("?", "HELP"), ("Q", "QUIT")]
 
         def width(items):
@@ -3900,6 +3982,165 @@ class App:
         for i, (seg, a) in enumerate(disp[max(0, end - vis):end]):
             P.put(y + 1 + i, x + 2, clip(seg, iw), a)
 
+    def page_vesper(self, y0, h, w):
+        V, P, C = self.vesper, self.P, self.C
+        if V is None:
+            P.box(y0, 0, h, w, "VESPER")
+            P.put(y0 + 1, 2, clip("vesperlink.py is missing: keep it in the same folder as cyberdeck.py.", w - 4),
+                  C["crit"] | BOLD)
+            return
+        if not V.configured:
+            self._vesper_intro(y0, 0, h, w)
+            return
+        if w >= 84:
+            lw = 45 if w >= 110 else max(34, min(44, w * 2 // 5))      # 45 fits the logo
+            self._vesper_status(y0, 0, h, lw)
+            self._vesper_chat(y0, lw, h, w - lw)
+        else:
+            sh = 4 if h < 16 else 6
+            self._vesper_status(y0, 0, sh, w)
+            self._vesper_chat(y0 + sh, 0, h - sh, w)
+
+    def _vesper_banner(self, y, x, h, w, attr):
+        """VESPER in the logo font when there's room. Returns the rows used."""
+        rows = pix_render("VESPER", LOGO_FONT)
+        if h < len(rows) + 1 or w < len(rows[0]):
+            return 0
+        for r, row in enumerate(rows):
+            P = self.P
+            P.ink(y + r, x + (w - len(row)) // 2, row, attr)
+        return len(rows) + 1
+
+    def _vesper_intro(self, y, x, h, w):
+        P, C, V = self.P, self.C, self.vesper
+        P.box(y, x, h, w, "VESPER // AI", tag="NOT SET UP", tag_attr=C["dim"])
+        yy = y + 1 + self._vesper_banner(y + 1, x + 2, h - 2, w - 4, C["pri"] | BOLD)
+        paras = [
+            (V.why[:1].upper() + V.why[1:] + "." if V.why else "", C["warn"] | BOLD),
+            ("VESPER is your Claude-powered assistant: questions, web search, weather, your Klipper "
+             "printers and notes it remembers. It runs on this deck on your Claude Pro plan, and your "
+             "iPhone can talk to it too.", C["txt"]),
+            ("To install it, run this in the deck's folder:", C["txt"]),
+            ("    bash UI/install-vesper.sh", C["acc"] | BOLD),
+            ("then press R here.", C["txt"]),
+            ("Somewhere else? Start the deck with --vesper http://host:8765 and set "
+             "CYBERDECK_VESPER_TOKEN.", C["dim"]),
+        ]
+        for text, a in paras:
+            if not text:
+                continue
+            for seg in wordwrap(text, w - 4):
+                if yy >= y + h - 1:
+                    return
+                P.put(yy, x + 2, seg, a)
+                yy += 1
+            yy += 1
+
+    def _vesper_status(self, y, x, h, w):
+        P, C, V = self.P, self.C, self.vesper
+        st = V.state()
+        tag, ta = {
+            "ONLINE": ("ONLINE", C["ok"] | BOLD),
+            "OFFLINE": ("OFFLINE", C["crit"] | BOLD),
+            "THINKING": (f"THINKING {self._spin()}", C["warn"] | BOLD),
+        }.get(st, (st + "." * (self.frame // 4 % 4), C["dim"]))
+        P.box(y, x, h, w, V.name, tag=tag, tag_attr=ta)
+        iw = w - 4
+        s = V.status
+        svc = V.service
+        rows = []
+        if svc:
+            rows.append(("SERVICE", svc, C["ok"] if svc == "active" else C["warn"] | BOLD))
+        if s:
+            rows.append(("MODEL", f"{s.get('model', '?')} · {s.get('effort', '?')} effort", C["txt"]))
+            if s.get("session_active"):
+                idle = s.get("idle_seconds") or 0
+                rows.append(("CHAT", f"open · idle {self._ago(idle)}", C["acc"]))
+            else:
+                rows.append(("CHAT", "fresh (next message starts a new one)", C["dim"]))
+            last = []
+            if s.get("last_seconds") is not None:
+                last.append(f"{s['last_seconds']:.1f}s")
+            if s.get("last_cost_usd") is not None:
+                last.append(f"${s['last_cost_usd']:.4f}")
+            rows.append(("ASKS", f"{s.get('asks', 0)}" + (f" · last {' '.join(last)}" if last else ""), C["txt"]))
+            rows.append(("NOTES", f"{s.get('notes', 0)} saved", C["txt"]))
+            tools = ["weather"] + (["web"] if s.get("web_search") else []) + list(s.get("printers") or [])
+            rows.append(("TOOLS", " · ".join(tools), C["dim"]))
+        elif V.online:
+            rows.append(("STATUS", "up (older VESPER without /status)", C["dim"]))
+        rows.append(("LINK", V.url.replace("http://", ""), C["dim"]))
+        if h < 6:
+            # compact strip: state words on one line, the error (if any) on the next
+            line = " · ".join(f"{k.lower()} {v}" for k, v, _ in rows[:3])
+            P.put(y + 1, x + 2, clip(line, iw), C["txt"])
+            if V.error and h > 3:
+                P.put(y + 2, x + 2, clip(V.error, iw), C["crit"])
+            return
+        yy = y + 1
+        if h >= len(rows) + 8:
+            yy += self._vesper_banner(yy, x + 2, h - 2, iw, (C["pri"] if V.online else C["dim"]) | BOLD)
+        for k, v, a in rows:
+            if yy >= y + h - 1:
+                return
+            P.put(yy, x + 2, f"{k:<8}", C["dim"])
+            P.put(yy, x + 11, clip(v, iw - 9), a)
+            yy += 1
+        if V.error and yy < y + h - 1:
+            yy += 1
+            for seg in wordwrap(V.error, iw)[: max(0, y + h - 1 - yy)]:
+                P.put(yy, x + 2, seg, C["crit"])
+                yy += 1
+        tries = ["what's the weather?", "weather in Tokyo tomorrow?"]
+        tries += [f"how's the {p} doing?" for p in (s.get("printers") or [])[:2]]
+        tries += ["remember the 0.6 nozzle is on", "what do you remember?"]
+        if s.get("web_search"):
+            tries.append("any Klipper news this week?")
+        if V.online and y + h - 1 - yy >= 4:
+            yy += 1
+            P.put(yy, x + 2, "TRY ASKING", C["dim"])
+            yy += 1
+            for t in tries:
+                if yy >= y + h - 1:
+                    break
+                P.put(yy, x + 2, clip("› " + t, iw), C["dim"])
+                yy += 1
+
+    def _vesper_chat(self, y, x, h, w):
+        P, C, V = self.P, self.C, self.vesper
+        tag, ta = (f"SCROLLED -{self.vesper_scroll}", C["warn"]) if self.vesper_scroll else ("ENTER TO ASK", C["dim"])
+        P.box(y, x, h, w, "COMMS", tag=tag, tag_attr=ta)
+        iw, vis = w - 4, h - 2
+        disp = []
+        for m in V.message_list():
+            ts = time.strftime("%H:%M", time.localtime(m.t))
+            if m.who == "me":
+                for seg in wordwrap(f"{ts} YOU » {m.text}", iw):
+                    disp.append((seg, C["acc"] | BOLD))
+            elif m.who == "ai":
+                for seg in wordwrap(f"{ts} {V.name} › {m.text}", iw):
+                    disp.append((seg, C["warn"] if m.err else C["pri"] | BOLD))
+                if m.meta and iw > 20:
+                    disp.append(("      " + m.meta, C["dim"]))
+            else:
+                for seg in wordwrap(f"{ts} ── {m.text}", iw):
+                    disp.append((seg, C["crit"] if m.err else C["dim"]))
+            disp.append(("", C["txt"]))
+        if V.busy:
+            disp.append((f"      {V.name} is thinking {self._spin()}", C["warn"]))
+        if not disp:
+            disp = [(seg, C["dim"]) for seg in wordwrap(
+                f"Press ENTER and ask {V.name.title()} anything: \"what's the weather\", \"how's the Trident "
+                "doing\", \"remember the 0.6 nozzle is on\". Follow-ups keep the conversation going for "
+                "10 minutes; N starts a fresh one.", iw)]
+        elif disp[-1][0] == "":
+            disp.pop()
+        self.vesper_max_scroll = max(0, len(disp) - vis)
+        self.vesper_scroll = min(self.vesper_scroll, self.vesper_max_scroll)
+        end = len(disp) - self.vesper_scroll
+        for i, (seg, a) in enumerate(disp[max(0, end - vis):end]):
+            P.put(y + 1 + i, x + 2, clip(seg, iw), a)
+
     # ---- overlays ------------------------------------------------------------
     def panel(self, title, lines, attr=None):
         P = self.P
@@ -3918,7 +4159,7 @@ class App:
         hd, tx, dm = C["acc"] | BOLD, C["txt"], C["dim"]
         self.panel("HELP // KEYMAP", [
             ("GLOBAL", hd),
-            ("1-9  TAB  ← →    switch page (or click/tap a tab)", tx),
+            ("0-9  TAB  ← →    switch page (0 = VESPER; or click/tap a tab)", tx),
             ("! or :           run a shell command", tx),
             ("M                matrix screensaver", tx),
             ("P                power menu (reboot / shutdown)", tx),
@@ -3938,6 +4179,7 @@ class App:
             ("MESH   [ ] port · O open · D close · ENTER message", tx),
             ("       ↑↓ node · T DM selected/ALL · Y resync · W wipe", tx),
             ("       MeshBoost: S saver · X outbox · J hops · C clear", tx),
+            ("VESPER ENTER ask · N new conversation · W wipe · R recheck", tx),
             ("", tx),
             ("press any key to close", dm),
         ])
@@ -4351,6 +4593,8 @@ def cli():
     p.add_argument("--mesh", metavar="PORT|HOST|auto", default=os.environ.get("CYBERDECK_MESH", ""),
                    help="connect the MESH page at start: 'auto' (find the T-Beam on USB), a serial port "
                         "(/dev/ttyACM0) or a node's Wi-Fi address (192.168.1.50). Default: $CYBERDECK_MESH")
+    p.add_argument("--vesper", metavar="DIR|URL", default=os.environ.get("CYBERDECK_VESPER", ""),
+                   help="VESPER install folder or http://host:8765 (default: $CYBERDECK_VESPER, else ~/Vesper)")
     p.add_argument("--max-rpm", type=int, default=0, help="full-scale RPM for the speed gauge (default: auto)")
     p.add_argument("--debounce", type=int, default=0, metavar="US",
                    help="ignore tach glitches shorter than this many microseconds (try 100 if RPM reads high)")

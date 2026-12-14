@@ -2,8 +2,9 @@
 
 A neon, keyboard-driven terminal command deck for a Raspberry Pi: a live
 Noctua fan tachometer on GPIO2, system dashboards, a recon & reference
-console, a USB serial terminal, a Meshtastic mesh-radio dashboard, and a pile
-of tools — all in one TUI that
+console, a USB serial terminal, a Meshtastic mesh-radio dashboard, a chat
+screen for [VESPER](https://github.com/notthepotato/Vesper) (my Claude-powered
+assistant that runs on the deck), and a pile of tools — all in one TUI that
 runs on anything from a 40×12 window to a full-screen monitor. On screen it
 boots up as **CYBERDECK**.
 
@@ -28,6 +29,10 @@ Printables: <https://www.printables.com/model/1882946-mini-cyber-deck>
 | Tools (stopwatch · timer · notes · keygen) | Mesh radio (Meshtastic / MeshBoost) |
 |---|---|
 | ![Tools](docs/07_tools.png) | ![Mesh radio](docs/08_mesh.png) |
+
+| VESPER (AI assistant) | |
+|---|---|
+| ![VESPER](docs/09_vesper.png) | |
 
 ## Pictures 
 
@@ -144,8 +149,10 @@ screen, with no taskbar or window borders.
   (default 11; bigger number = bigger text, fewer columns).
 * **SSH** logins are left alone and get a normal shell.
 * **Undo:** `bash ~/Documents/UI/uninstall-autostart.sh` boots to the desktop again.
-* **MESH add-on:** the last step offers to set up the MESH page for a T-Beam
+* **MESH add-on:** step 4 offers to set up the MESH page for a T-Beam
   (the same as running `install-mesh.sh`, see the MESH section).
+* **VESPER add-on:** step 5 offers to install VESPER, the Claude-powered
+  assistant (the same as running `install-vesper.sh`, see the VESPER section).
 
 ### Small screens & text cut off at the edges (e.g. a 5" 800×480 panel)
 
@@ -216,6 +223,7 @@ and make sure it can supply the Pi's draw (a Pi 5 can pull up to ~5 A).
 | 7   | PTEST | Recon & reference console for your own systems (see below) |
 | 8   | SERIAL| Serial terminal for USB devices like a Bus Pirate or Cardputer (see below) |
 | 9   | MESH  | Meshtastic node dashboard: chat, nodes with link margin, MeshBoost controls (see below) |
+| 0   | VESPER| Chat with VESPER, the deck's Claude-powered assistant, and see its status (see below) |
 
 Global keys: **Tab** or the arrows switch pages, **M** starts the matrix screensaver,
 **P** opens the power menu (reboot/shutdown), **?** shows help, **Q** quits.
@@ -316,6 +324,41 @@ appears as a CP210x or CH9102 USB adapter (`/dev/ttyACM0` or `/dev/ttyUSB0`).
 The Supreme appears as Espressif USB JTAG. Don't have the same port open on the
 SERIAL page at the same time.
 
+## VESPER — AI assistant (page 0)
+
+[VESPER](https://github.com/notthepotato/Vesper) is my own assistant with Claude
+as the brain: questions, web search, weather, my Klipper printers' status, and
+notes it remembers. It runs on the deck as a service, on a Claude Pro plan (no
+API key), and my iPhone can talk to the same brain from anywhere with a Siri
+Shortcut over Tailscale. This page is its chat screen. It talks to VESPER's
+HTTP API (`vesperlink.py`, standard library only) on a background thread, so
+the deck never freezes while it thinks.
+
+* **VESPER** box — online/offline, the service state, model, whether a
+  conversation is open, how long the last reply took (and its estimated cost;
+  on Pro it only counts toward your usage limits), saved notes, and what it can
+  do (tools, printers).
+* **COMMS** — the conversation. Follow-ups within 10 minutes keep context.
+
+| Key | Does |
+|-----|------|
+| **Enter** | ask something (Enter sends, Esc leaves) |
+| **N** | start a new conversation (its saved notes stay) |
+| **W** | wipe the screen · **PgUp/PgDn** scroll |
+| **R** | re-check: picks up a fresh install or a new login |
+
+**Set it up in one go:** `bash UI/install-vesper.sh` (it's also step 5 of
+`install-autostart.sh`). It downloads VESPER to `~/Vesper`, installs it,
+walks you through the Claude login (a link you can finish on your phone),
+asks whether your iPhone should reach it too, starts the `vesper` service and
+points this page at it. Re-run it any time to update VESPER. VESPER needs a
+64-bit OS (64-bit Raspberry Pi OS on the Pi 5).
+
+The page finds VESPER in `~/Vesper` on its own. `--vesper /path` (or
+`CYBERDECK_VESPER` in `UI/cyberdeck.conf`, which the installer writes) points
+it somewhere else; `--vesper http://host:8765` plus `CYBERDECK_VESPER_TOKEN`
+uses a VESPER running on another machine.
+
 A red alert bar flashes if the fan stalls (no pulses for 3 seconds),
 the CPU passes 80°C, or the Pi reports under-voltage.
 
@@ -328,6 +371,7 @@ the CPU passes 80°C, or the Pi reports under-voltage.
     --baud 115200      default baud for the SERIAL tab
     --mesh auto        connect the MESH tab to a T-Beam whenever it's plugged in
                        (or a port like /dev/ttyACM0, or a node's Wi-Fi IP)
+    --vesper DIR|URL   where VESPER is (default: ~/Vesper)
     --margin 3         inset the UI by N cells (for displays that crop the edge)
     --no-mouse         keep normal text selection in the terminal
 
@@ -350,3 +394,7 @@ the CPU passes 80°C, or the Pi reports under-voltage.
   SERIAL.
 * **"Install all" in KIT sits on "working"**: apt can be slow or waiting on the
   package lock; press **I** again to cancel. It also gives up after 30 minutes.
+* **VESPER says OFFLINE**: `systemctl status vesper`, then
+  `journalctl -u vesper -n 30`. "isn't running" means the service is stopped
+  (`sudo systemctl start vesper`). If replies say the Claude login isn't
+  working, run `bash ~/Vesper/login.sh`, then press **R** on the page.

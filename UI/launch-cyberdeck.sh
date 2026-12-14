@@ -22,7 +22,7 @@ MARGIN="${CYBERDECK_MARGIN:-2}"
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 APP="$DIR/cyberdeck.py"
 
-# Local settings written by install-mesh.sh (e.g. CYBERDECK_MESH=auto); not in git.
+# Local settings written by install-mesh.sh / install-vesper.sh (e.g. CYBERDECK_MESH=auto); not in git.
 if [ -f "$DIR/cyberdeck.conf" ]; then
     set -a
     # shellcheck disable=SC1091

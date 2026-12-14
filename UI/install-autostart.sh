@@ -9,6 +9,8 @@
 #      main screen (never over SSH, never inside the desktop)
 #   4. optionally sets up the MESH add-on for a Meshtastic T-Beam
 #      (install-mesh.sh; you can also run that on its own any time)
+#   5. optionally sets up the VESPER add-on, the deck's Claude-powered assistant
+#      (install-vesper.sh; also runs on its own, and re-running it updates VESPER)
 #
 # Undo everything with:   bash ~/Documents/UI/uninstall-autostart.sh
 set -euo pipefail
@@ -29,7 +31,7 @@ fi
 
 echo "== CYBERDECK autostart setup =="
 
-echo "[1/4] Installing the full-screen kiosk (cage + foot)..."
+echo "[1/5] Installing the full-screen kiosk (cage + foot)..."
 if sudo apt-get update -qq && sudo apt-get install -y cage foot; then
     echo "      done"
 else
@@ -38,11 +40,11 @@ else
     echo "      script later to add the kiosk."
 fi
 
-echo "[2/4] Booting to the console with automatic login..."
+echo "[2/5] Booting to the console with automatic login..."
 sudo raspi-config nonint do_boot_behaviour B2
 echo "      done"
 
-echo "[3/4] Starting CYBERDECK when you log in on the main screen..."
+echo "[3/5] Starting CYBERDECK when you log in on the main screen..."
 if [ -f "$HOME/.bash_profile" ]; then
     PROFILE="$HOME/.bash_profile"
 else
@@ -65,7 +67,7 @@ $END
 EOF
 echo "      added to $PROFILE"
 
-echo "[4/4] MESH add-on (Meshtastic T-Beam on USB)..."
+echo "[4/5] MESH add-on (Meshtastic T-Beam on USB)..."
 read -r -p "      Set it up now? You can also run install-mesh.sh later. [Y/n] " mesh_answer || mesh_answer=""
 case "${mesh_answer:-y}" in
     [yY]*)
@@ -75,6 +77,21 @@ case "${mesh_answer:-y}" in
             echo
         else
             echo "      install-mesh.sh is missing next to this script; git pull and re-run it."
+        fi
+        ;;
+    *) echo "      skipped" ;;
+esac
+
+echo "[5/5] VESPER add-on (Claude-powered assistant, page 0)..."
+read -r -p "      Set it up now? You can also run install-vesper.sh later. [Y/n] " vesper_answer || vesper_answer=""
+case "${vesper_answer:-y}" in
+    [yY]*)
+        if [ -f "$DIR/install-vesper.sh" ]; then
+            echo
+            bash "$DIR/install-vesper.sh" --from-autostart || echo "      VESPER setup didn't finish; re-run: bash $DIR/install-vesper.sh"
+            echo
+        else
+            echo "      install-vesper.sh is missing next to this script; git pull and re-run it."
         fi
         ;;
     *) echo "      skipped" ;;
