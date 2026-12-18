@@ -68,6 +68,30 @@ PY
     )
 }
 
+# The firmware version a running node reports over its serial API ("2.7.15.567b8ea"), or
+# nothing if it doesn't answer within about 10 s.
+node_firmware() {
+    (cd "$DIR" && timeout 20 python3 - "$1" <<'PY'
+import sys, time
+import meshlink
+m = meshlink.MeshLink()
+if m.connect(sys.argv[1]):
+    end = time.time() + 10
+    while time.time() < end and not m.fw:
+        time.sleep(0.2)
+    m.disconnect(quiet=True)
+print(m.fw)
+PY
+    ) 2>/dev/null
+}
+
+fw_is_2_8_or_newer() {   # MeshBoost is built on Meshtastic 2.8, which changed how settings are stored
+    local maj min
+    IFS=. read -r maj min _ <<<"$1"
+    [[ "$maj" =~ ^[0-9]+$ && "$min" =~ ^[0-9]+$ ]] || return 1
+    [ "$maj" -gt 2 ] || { [ "$maj" -eq 2 ] && [ "$min" -ge 8 ]; }
+}
+
 wait_for_port() {   # wait_for_port SECONDS -> prints the port, or nothing on timeout
     local end=$((SECONDS + $1)) p=""
     while [ "$SECONDS" -lt "$end" ]; do
@@ -307,6 +331,14 @@ flash_meshboost() {
         say "      $PORT is in use (CYBERDECK or another program has it open). Quit it and re-run."
         return 1
     fi
+    say "      asking the node which firmware it runs..."
+    local fw
+    fw="$(node_firmware "$PORT")"
+    if [ -n "$fw" ]; then
+        say "      it runs Meshtastic $fw"
+    else
+        say "      it isn't answering as a Meshtastic node (not running, or stuck restarting)"
+    fi
     ensure_esptool || return 1
 
     say "      asking the board what chip it has..."
@@ -360,31 +392,43 @@ flash_meshboost() {
         if cmp -s "$tmp/board-pt.bin" "$tmp/meshboost-pt.bin"; then layout=same; else layout=different; fi
     fi
 
+    # Keeping settings is only safe on the same layout AND a firmware that already stores its
+    # settings the 2.8 way. Updating a 2.7-or-older node in place leaves the old settings files,
+    # and 2.8 can crash on them at every start (a boot loop: static on the screen, nothing on USB).
     local mode
-    case "$layout" in
-        same)
-            say "      it already has the Meshtastic/MeshBoost layout"
-            if ask "      Keep the T-Beam's settings (channels, region, name)? Recommended. [Y/n]" y; then
-                mode=update
-            else
-                mode=factory
-                say "      full install: this ERASES the T-Beam's settings and node list"
-                ask "      Sure? [y/N]" n || { rm -rf "$tmp"; return 1; }
-            fi
-            ;;
-        different)
-            say "      its flash is laid out for other firmware (LilyGO's factory firmware, TinyUF2,"
-            say "      SoftRF or an older Meshtastic), so a settings-keeping update can't start."
-            say "      It needs a full install, which erases everything on the board."
-            ask "      Do the full install? [Y/n]" y || { rm -rf "$tmp"; return 1; }
+    if [ "$layout" = different ]; then
+        say "      its flash is laid out for other firmware (LilyGO's factory firmware, TinyUF2,"
+        say "      SoftRF or a very old Meshtastic), so a settings-keeping update can't start."
+        say "      It needs a full install, which erases everything on the board."
+        ask "      Do the full install? [Y/n]" y || { rm -rf "$tmp"; return 1; }
+        mode=factory
+    elif [ "$layout" = same ] && [ -n "$fw" ] && fw_is_2_8_or_newer "$fw"; then
+        say "      it already has the Meshtastic 2.8 / MeshBoost layout and settings format"
+        if ask "      Keep the T-Beam's settings (channels, region, name)? Recommended. [Y/n]" y; then
+            mode=update
+        else
             mode=factory
-            ;;
-        *)
-            say "      couldn't read its flash layout, so a full install is the safe choice"
-            say "      (it erases the T-Beam's settings and node list)."
-            if ask "      Do a full install? [Y/n]" y; then mode=factory; else mode=update; fi
-            ;;
-    esac
+            say "      full install: this ERASES the T-Beam's settings and node list"
+            ask "      Sure? [y/N]" n || { rm -rf "$tmp"; return 1; }
+        fi
+    elif [ -n "$fw" ]; then
+        say "      MeshBoost is built on Meshtastic 2.8, which stores settings in a new format."
+        say "      Updating a $fw node and keeping its settings makes it restart over and"
+        say "      over, so it needs a full install (erases its settings and node list)."
+        ask "      Do the full install? [Y/n]" y || { rm -rf "$tmp"; return 1; }
+        mode=factory
+    else
+        say "      it isn't running a firmware that answers, so a full install is the fix"
+        say "      (it erases the T-Beam's settings and node list)."
+        if ask "      Do the full install? [Y/n]" y; then
+            mode=factory
+        elif [ "$layout" = same ]; then
+            mode=update
+        else
+            rm -rf "$tmp"
+            return 1
+        fi
+    fi
 
     local args=()
     if [ "$mode" = update ]; then
@@ -426,8 +470,14 @@ flash_meshboost() {
     say "      full install also formats its storage)..."
     sleep 2
     record_log 30 "$LOG_FILE" 1 || return 0
-    explain_verdict "$(log_verdict "$LOG_FILE")"
-    [ "$(log_verdict "$LOG_FILE")" = running ]
+    local verdict
+    verdict="$(log_verdict "$LOG_FILE")"
+    explain_verdict "$verdict"
+    if [ "$verdict" = running ] && [ "$mode" = factory ]; then
+        say "      It starts with no region, so its radio stays off until you set one: in the"
+        say "      Meshtastic app, set LoRa > Region (US), then re-add your channels."
+    fi
+    [ "$verdict" = running ]
 }
 
 # ---- --log -----------------------------------------------------------------------------

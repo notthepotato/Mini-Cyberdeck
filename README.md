@@ -348,13 +348,15 @@ make the MESH page connect on its own, and can flash the latest
 [MeshBoost](https://github.com/notthepotato/MeshBoost/releases/tag/firmware-latest)
 build onto the T-Beam with esptool. Re-run it any time.
 
-Before flashing it reads the T-Beam's partition table. If the board already has
-the Meshtastic/MeshBoost layout it can keep the settings (channels, region, name)
-and only replace the app. A board that came with LilyGO's factory firmware,
-TinyUF2, SoftRF or an older Meshtastic is laid out differently, and only a full
-install (erase + flash) can start there; the installer says so and does that
-instead. After flashing it watches the T-Beam start and tells you whether
-MeshBoost came up, crashed, or never started.
+Before flashing it asks the T-Beam which firmware it runs and reads its
+partition table. MeshBoost is built on Meshtastic 2.8, which stores settings in a
+new format, so it only keeps the settings (channels, region, name) on a node
+that already runs 2.8 or MeshBoost. A node on Meshtastic 2.7 or older, one laid
+out for other firmware (LilyGO's factory firmware, TinyUF2, SoftRF), or one that
+doesn't answer gets a full install (erase + flash); updating those in place
+leaves a node that restarts over and over. After a full install, set the region
+again in the Meshtastic app. After flashing it watches the T-Beam start and tells
+you whether MeshBoost came up, crashed, or never started.
 
     bash UI/install-mesh.sh --flash     # just flash (also repairs a T-Beam that won't start)
     bash UI/install-mesh.sh --log       # record its startup log to ~/meshboost-boot.log
@@ -447,7 +449,9 @@ the CPU passes 80°C, or the Pi reports under-voltage.
   SERIAL.
 * **T-Beam screen shows static and the deck can't find it**: the firmware
   isn't starting (static is the display's memory before anything has drawn on
-  it). Run `bash UI/install-mesh.sh --flash` and let it do the full install. If
+  it). This is what a Meshtastic 2.7 node does after a settings-keeping update
+  to MeshBoost. Run `bash UI/install-mesh.sh --flash` and let it do the full
+  install. If
   it says it can't talk to the board, hold **BOOT**, press and release **RST**,
   let go of **BOOT**, and it carries on. If MeshBoost still won't start,
   `bash UI/install-mesh.sh --log` saves what the board printed to
