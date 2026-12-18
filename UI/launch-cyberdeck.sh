@@ -9,8 +9,21 @@
 # Extra arguments are passed to cyberdeck.py, e.g.
 #     bash launch-cyberdeck.sh --saver 10
 #
+DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+# Local settings written by the installers (CYBERDECK_MESH, CYBERDECK_VESPER,
+# CYBERDECK_FONT_SIZE, CYBERDECK_MARGIN...); not in git. A variable you set
+# yourself when launching (CYBERDECK_MARGIN=4 cyberdeck) wins over the file.
+if [ -f "$DIR/cyberdeck.conf" ]; then
+    while IFS='=' read -r key val || [ -n "$key" ]; do
+        [[ "$key" =~ ^[A-Z_][A-Z0-9_]*$ ]] || continue
+        val="${val%\"}"; val="${val#\"}"
+        [ -n "${!key+x}" ] || export "$key=$val"
+    done < "$DIR/cyberdeck.conf"
+fi
+
 # Text size in kiosk mode: bigger number = bigger text, fewer columns.
-# Change it here, or set CYBERDECK_FONT_SIZE before launching.
+# Change it here, set CYBERDECK_FONT_SIZE, or use the installer's display settings.
 FONT_SIZE="${CYBERDECK_FONT_SIZE:-11}"
 
 # Safe-area margin (cells kept clear on every edge). Small displays often crop
@@ -19,16 +32,7 @@ FONT_SIZE="${CYBERDECK_FONT_SIZE:-11}"
 # off at the edges on your screen; set it to 0 if your display shows everything.
 MARGIN="${CYBERDECK_MARGIN:-2}"
 
-DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 APP="$DIR/cyberdeck.py"
-
-# Local settings written by install-mesh.sh / install-vesper.sh (e.g. CYBERDECK_MESH=auto); not in git.
-if [ -f "$DIR/cyberdeck.conf" ]; then
-    set -a
-    # shellcheck disable=SC1091
-    . "$DIR/cyberdeck.conf"
-    set +a
-fi
 
 # Already inside a desktop session or an SSH login: use this terminal, no margin.
 if [ -n "${WAYLAND_DISPLAY:-}${DISPLAY:-}${SSH_CONNECTION:-}" ]; then

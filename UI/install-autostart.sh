@@ -13,7 +13,20 @@
 #      (install-vesper.sh; also runs on its own, and re-running it updates VESPER)
 #
 # Undo everything with:   bash ~/Documents/UI/uninstall-autostart.sh
+#
+# Options (used by the main installer, install.sh):
+#   --no-addons   skip steps 4 and 5
+#   --no-reboot   don't offer to reboot at the end
 set -euo pipefail
+
+ADDONS=1
+OFFER_REBOOT=1
+for arg in "$@"; do
+    case "$arg" in
+        --no-addons) ADDONS=0 ;;
+        --no-reboot) OFFER_REBOOT=0 ;;
+    esac
+done
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LAUNCH="$DIR/launch-cyberdeck.sh"
@@ -67,6 +80,7 @@ $END
 EOF
 echo "      added to $PROFILE"
 
+if [ "$ADDONS" = 1 ]; then
 echo "[4/5] MESH add-on (Meshtastic T-Beam on USB)..."
 read -r -p "      Set it up now? You can also run install-mesh.sh later. [Y/n] " mesh_answer || mesh_answer=""
 case "${mesh_answer:-y}" in
@@ -96,12 +110,14 @@ case "${vesper_answer:-y}" in
         ;;
     *) echo "      skipped" ;;
 esac
+fi
 
 echo
 echo "All set. From the next boot the Pi goes straight into CYBERDECK."
 echo "  * Q quits to a text prompt; type 'cyberdeck' to restart it or 'desktop' for the desktop."
-echo "  * Text too small or big? Edit FONT_SIZE in $LAUNCH"
+echo "  * Text too small or big? Run the installer's Display option, or edit FONT_SIZE in $LAUNCH"
 echo "  * Undo: bash $DIR/uninstall-autostart.sh"
+[ "$OFFER_REBOOT" = 1 ] || exit 0
 echo
 read -r -p "Reboot now? [y/N] " answer
 case "$answer" in

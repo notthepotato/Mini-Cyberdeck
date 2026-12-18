@@ -101,6 +101,37 @@ logic analyzer or an RTL-SDR.
 
 <!-- Add rows as you buy parts; fill in the Price column and a running total. -->
 
+## Install
+
+On the Pi (64-bit Raspberry Pi OS), one command downloads the repo to
+`~/Mini-Cyberdeck` and opens the installer menu:
+
+    curl -fsSL https://raw.githubusercontent.com/notthepotato/Mini-Cyberdeck/master/install.sh | bash
+
+Already have a clone? Run `bash install.sh` in it. The menu (arrow keys,
+Space to tick, Enter to go):
+
+| Option | What it does |
+|---|---|
+| **Quick setup** | copies the app to `~/Documents/UI`, installs the GPIO library for the fan readout and the network tools, and makes the Pi boot straight into CYBERDECK |
+| **Choose what to install** | tick any of: the app, the GPIO library, the network tools, the full security kit for the PTEST page, booting into CYBERDECK, the **MESH** add-on (T-Beam), the **VESPER** add-on (AI assistant) |
+| **Display** | the kiosk's text size and safe margin |
+| **Update** | pulls the latest code, updates the app (changed files are backed up in `~/Documents/UI/.backup/`) and VESPER |
+| **Status** | what's installed and whether it's up to date |
+| **Remove** | stop booting into CYBERDECK, stop VESPER, remove the `cyberdeck` command |
+
+It also adds a `cyberdeck` command, so you can start it from any terminal.
+Everything is safe to run again; your `cyberdeck.conf` and notes are never
+overwritten. No menus needed:
+
+    bash install.sh --quick             # the quick setup
+    bash install.sh --all               # quick setup + MESH + VESPER (they still ask their own questions)
+    bash install.sh --only app,tools    # pick parts: app deps tools kit boot mesh vesper
+    bash install.sh --update            # pull and update
+    bash install.sh --status
+    bash install.sh --dir ~/deck        # put the app somewhere other than ~/Documents/UI
+    bash install.sh --text              # plain questions instead of menus
+
 ## Run it
 
 On the Pi this lives in `~/Documents/UI`; a fresh clone works too:
@@ -136,7 +167,8 @@ resize the window while it's running.
 
 ## Boot straight into CYBERDECK (no desktop)
 
-Run this once in a terminal on the Pi (it needs internet and asks for your password):
+The installer's **Quick setup** does this. To do only this part by hand, run
+this once in a terminal on the Pi (it needs internet and asks for your password):
 
     bash ~/Documents/UI/install-autostart.sh
 
@@ -145,8 +177,9 @@ screen, with no taskbar or window borders.
 
 * **Q** quits to a text prompt. Type `cyberdeck` to start it again,
   `desktop` to open the normal desktop, or `sudo reboot`.
-* **Text size:** change `FONT_SIZE` near the top of `launch-cyberdeck.sh`
-  (default 11; bigger number = bigger text, fewer columns).
+* **Text size:** the installer's **Display** option, or change `FONT_SIZE`
+  near the top of `launch-cyberdeck.sh` (default 11; bigger number = bigger
+  text, fewer columns).
 * **SSH** logins are left alone and get a normal shell.
 * **Undo:** `bash ~/Documents/UI/uninstall-autostart.sh` boots to the desktop again.
 * **MESH add-on:** step 4 offers to set up the MESH page for a T-Beam
