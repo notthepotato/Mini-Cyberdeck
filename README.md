@@ -405,3 +405,7 @@ the CPU passes 80°C, or the Pi reports under-voltage.
   `journalctl -u vesper -n 30`. "isn't running" means the service is stopped
   (`sudo systemctl start vesper`). If replies say the Claude login isn't
   working, run `bash ~/Vesper/login.sh`, then press **R** on the page.
+
+## License
+
+MIT, see [LICENSE](LICENSE).
