@@ -118,6 +118,7 @@ Space to tick, Enter to go):
 | **Display** | the kiosk's text size and safe margin |
 | **Update** | pulls the latest code, updates the app (changed files are backed up in `~/Documents/UI/.backup/`) and VESPER |
 | **Status** | what's installed and whether it's up to date |
+| **T-Beam** | flash MeshBoost onto a T-Beam (this also repairs one that won't start), or record its startup log to `~/meshboost-boot.log` |
 | **Remove** | stop booting into CYBERDECK, stop VESPER, remove the `cyberdeck` command |
 
 It also adds a `cyberdeck` command, so you can start it from any terminal.
@@ -345,8 +346,20 @@ only), so there's nothing to pip install.
 of `install-autostart.sh`). It checks serial permissions, finds the T-Beam, can
 make the MESH page connect on its own, and can flash the latest
 [MeshBoost](https://github.com/notthepotato/MeshBoost/releases/tag/firmware-latest)
-build onto the T-Beam with esptool. Flashing keeps the T-Beam's settings unless
-you choose a full install. Re-run it any time.
+build onto the T-Beam with esptool. Re-run it any time.
+
+Before flashing it reads the T-Beam's partition table. If the board already has
+the Meshtastic/MeshBoost layout it can keep the settings (channels, region, name)
+and only replace the app. A board that came with LilyGO's factory firmware,
+TinyUF2, SoftRF or an older Meshtastic is laid out differently, and only a full
+install (erase + flash) can start there; the installer says so and does that
+instead. After flashing it watches the T-Beam start and tells you whether
+MeshBoost came up, crashed, or never started.
+
+    bash UI/install-mesh.sh --flash     # just flash (also repairs a T-Beam that won't start)
+    bash UI/install-mesh.sh --log       # record its startup log to ~/meshboost-boot.log
+
+Both are also under **T-Beam** in the installer menu.
 
 Auto-connect is `--mesh auto`: the deck connects whenever a T-Beam is plugged in,
 and reconnects after you unplug and replug it (**D** stops that until you press
@@ -432,6 +445,13 @@ the CPU passes 80°C, or the Pi reports under-voltage.
   CLI, a web client) has the node's port open. Close it, then press **D** and
   **O**. If the port says *permission denied*, run the same `dialout` fix as
   SERIAL.
+* **T-Beam screen shows static and the deck can't find it**: the firmware
+  isn't starting (static is the display's memory before anything has drawn on
+  it). Run `bash UI/install-mesh.sh --flash` and let it do the full install. If
+  it says it can't talk to the board, hold **BOOT**, press and release **RST**,
+  let go of **BOOT**, and it carries on. If MeshBoost still won't start,
+  `bash UI/install-mesh.sh --log` saves what the board printed to
+  `~/meshboost-boot.log`.
 * **"Install all" in KIT sits on "working"**: apt can be slow or waiting on the
   package lock; press **I** again to cancel. It also gives up after 30 minutes.
 * **VESPER says OFFLINE**: `systemctl status vesper`, then

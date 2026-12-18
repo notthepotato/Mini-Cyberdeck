@@ -429,6 +429,28 @@ pick_parts() {   # checklist; prints the chosen tags
     echo "$out"
 }
 
+do_tbeam() {   # flash or repair the T-Beam, or record its startup log
+    local c
+    if use_menus; then
+        box_size
+        c="$(whiptail --title "T-Beam (MeshBoost)" --cancel-button "Back" --menu \
+            "Plug the T-Beam into the deck with a data USB cable first." 10 "$W" 2 \
+            1 "Flash MeshBoost (also repairs a T-Beam that won't start)" \
+            2 "Record its startup log (shows why it won't start)" 3>&1 1>&2 2>&3)" || return 0
+    else
+        header "T-Beam (MeshBoost)"
+        say "  1) Flash MeshBoost (also repairs a T-Beam that won't start)"
+        say "  2) Record its startup log (shows why it won't start)"
+        read -r -p "Choose 1-2 (Enter to go back): " c || c=""
+    fi
+    case "$c" in
+        1) bash "$UI_SRC/install-mesh.sh" --flash ;;
+        2) bash "$UI_SRC/install-mesh.sh" --log ;;
+        *) return 0 ;;
+    esac
+    read -r -p "Press Enter to go back to the menu " _ || true
+}
+
 main_menu() {
     local choice picks
     BACK_TO_MENU=1
@@ -436,14 +458,15 @@ main_menu() {
         if use_menus; then
             box_size
             choice="$(whiptail --title "CYBERDECK installer" --cancel-button "Exit" --menu \
-                "$(git -C "$SRC" log -1 --format='Repo at %h (%cd)' --date=short 2>/dev/null)" "$H" "$W" 7 \
+                "$(git -C "$SRC" log -1 --format='Repo at %h (%cd)' --date=short 2>/dev/null)" "$H" "$W" 8 \
                 1 "Quick setup: app, fan GPIO, network tools, boot into it" \
                 2 "Choose what to install..." \
                 3 "Display: text size and safe margin" \
                 4 "Update: pull the latest code and update" \
                 5 "Status: what's installed" \
-                6 "Remove..." \
-                7 "Exit" 3>&1 1>&2 2>&3)" || choice=7
+                6 "T-Beam: flash or repair MeshBoost..." \
+                7 "Remove..." \
+                8 "Exit" 3>&1 1>&2 2>&3)" || choice=8
         else
             header "CYBERDECK installer"
             say "  1) Quick setup: app, fan GPIO, network tools, boot into it"
@@ -451,9 +474,10 @@ main_menu() {
             say "  3) Display: text size and safe margin"
             say "  4) Update: pull the latest code and update"
             say "  5) Status: what's installed"
-            say "  6) Remove"
-            say "  7) Exit"
-            read -r -p "Choose 1-7: " choice || choice=7
+            say "  6) T-Beam: flash or repair MeshBoost"
+            say "  7) Remove"
+            say "  8) Exit"
+            read -r -p "Choose 1-8: " choice || choice=8
         fi
         case "$choice" in
             1) run_parts "app deps tools boot" ;;
@@ -461,8 +485,9 @@ main_menu() {
             3) do_display ;;
             4) do_update ;;
             5) show "Status" "$(status_text)" ;;
-            6) do_uninstall ;;
-            7 | "") break ;;
+            6) do_tbeam ;;
+            7) do_uninstall ;;
+            8 | "") break ;;
         esac
     done
 }
