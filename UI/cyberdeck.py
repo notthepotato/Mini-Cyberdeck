@@ -2111,6 +2111,8 @@ class App:
         self.cmd_hist = []
         self.hist_idx = None
         self.alarm = False
+        self.alarm_msg = None              # None: the countdown timer; text: a VESPER reminder or printer alert
+        self._was_on_vesper = False
         self.alerts = []
         self._alert_keys = set()
         self._temp_warned = False
@@ -2277,14 +2279,17 @@ class App:
         V = self.vesper
         if V and V.configured:
             on_vesper = PAGES[self.page] == "VESPER"
+            if on_vesper and not self._was_on_vesper:
+                V.poll_now()                       # fresh status as soon as the page opens
+            self._was_on_vesper = on_vesper
             V.poll(3.0 if on_vesper else 10.0)     # 10 s off the page, so reminders still pop up on time
             if on_vesper:
                 V.unread = 0
             if V.new_alerts:
                 V.new_alerts = 0
-                self.alarm = True                  # beep until a key is pressed
+                self.alarm, self.alarm_msg = True, V.last_alert   # pop up and beep until a key is pressed
         if self.timer.check():
-            self.alarm = True
+            self.alarm, self.alarm_msg = True, None
             self.log.add("countdown timer complete", "warn")
         if self.alarm and self.frame % 10 == 0:
             curses.beep()
@@ -4111,7 +4116,22 @@ class App:
             if last:
                 rows.append(("LAST", " · ".join(last), C["dim"]))
             rows.append(("NOTES", f"{s.get('notes', 0)} saved", C["txt"]))
+            al = s.get("alerts")
+            if isinstance(al, dict):                 # VESPER 0.3+: reminders and push alerts
+                nxt = al.get("next_reminder") or {}
+                if nxt.get("due"):
+                    when = time.strftime("%a %H:%M" if nxt["due"] - time.time() > 86400 else "%H:%M",
+                                         time.localtime(nxt["due"]))
+                    more = f" (+{al['reminders'] - 1})" if al.get("reminders", 0) > 1 else ""
+                    rows.append(("REMIND", f"{when} {nxt.get('text', '')}{more}", C["acc"]))
+                else:
+                    rows.append(("REMIND", "none", C["dim"]))
+                if al.get("push"):
+                    rows.append(("PUSH", "ntfy · " + ("FAILING: " + al["push_error"] if al.get("push_error") else "on"),
+                                 C["warn"] if al.get("push_error") else C["dim"]))
             tools = ["weather"] + (["web"] if s.get("web_search") else []) + list(s.get("printers") or [])
+            if isinstance(al, dict):
+                tools[1:1] = ["math", "wiki", "time"]
             rows.append(("TOOLS", " · ".join(tools), C["dim"]))
         elif V.online:
             rows.append(("STATUS", "up (older VESPER without /status)", C["dim"]))
@@ -4255,6 +4275,11 @@ class App:
         C = self.C
         flash = (self.frame // 3) % 2 == 0
         a = (C["alert"] if flash else C["crit"]) | BOLD
+        if self.alarm_msg:
+            name = self.vesper.name if self.vesper else "VESPER"
+            body = [(seg, a) for seg in wordwrap(self.alarm_msg, max(20, min(60, self.P.w - 12)))]
+            self.panel(name, [("", 0)] + body + [("", 0), ("press any key", C["dim"])], attr=C["acc"])
+            return
         self.panel("COUNTDOWN", [
             ("", 0),
             ("▓▓▓  TIMER COMPLETE  ▓▓▓", a),

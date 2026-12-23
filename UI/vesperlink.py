@@ -87,6 +87,7 @@ class VesperLink:
         self._next_poll = 0.0
         self._last_event = None        # newest VESPER event id seen; None until the first poll
         self.new_alerts = 0            # reminders / printer alerts the UI hasn't announced yet
+        self.last_alert = ""
         self.configure(target)
 
     # ---- setup -------------------------------------------------------------
@@ -212,6 +213,7 @@ class VesperLink:
             if not text:
                 continue
             self._add(Msg("alert", text))
+            self.last_alert = text
             self.log.add(f"vesper: {text}", "warn")
             self.unread += 1
             self.new_alerts += 1

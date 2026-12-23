@@ -16,9 +16,10 @@ TOKEN = "t" * 40
 
 
 class FakeVesper:
-    def __init__(self, has_events=True):
+    def __init__(self, has_events=True, alerts=None):
         self.events = []
         self.has_events = has_events
+        self.alerts = alerts
         self.asked = []
         outer = self
 
@@ -43,7 +44,12 @@ class FakeVesper:
                 if not self._authed():
                     return self._json(401, {"error": "unauthorized"})
                 if self.path == "/status":
-                    return self._json(200, {"name": "Vesper", "brain_mode": "auto", "busy": False})
+                    st = {"name": "Vesper", "brain_mode": "auto", "busy": False, "local_model": "x/qwen:4B",
+                          "local_up": True, "model": "haiku", "effort": "low", "notes": 2, "web_search": True,
+                          "printers": ["trident"]}
+                    if outer.alerts is not None:
+                        st["alerts"] = outer.alerts
+                    return self._json(200, st)
                 if self.path.startswith("/events") and outer.has_events:
                     after = int(self.path.split("after=")[1]) if "after=" in self.path else 0
                     evs = [e for e in outer.events if e["id"] > after]

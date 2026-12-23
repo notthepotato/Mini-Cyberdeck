@@ -135,5 +135,33 @@ class Pages(unittest.TestCase):
             deck.close()
 
 
+class VesperPage(unittest.TestCase):
+    def test_reminder_row_and_alert_popup(self):
+        from test_vesperlink import TOKEN, FakeVesper
+        fake = FakeVesper(alerts={"reminders": 2, "push": True, "push_error": None, "last_event_id": 0,
+                                  "next_reminder": {"id": 1, "due": time.time() + 1200, "text": "check the print"}})
+        deck = Deck(132, 40, ["--vesper", fake.url], env={"CYBERDECK_VESPER_TOKEN": TOKEN})
+        try:
+            deck.pump(1.5)
+            deck.key("0", 4.0)
+            text = deck.text
+            self.assertIn("check the print (+1)", text)
+            self.assertIn("ntfy · on", text)
+            self.assertIn("math · wiki · time", text)
+            deck.key("1", 1.0)                               # alerts pop up on any page
+            fake.add("printer", "trident finished printing benchy.gcode.")
+            deck.pump(11.0)                                  # off the VESPER page it polls every 10 s
+            self.assertIn("┫ VESPER ┣", deck.text)            # the pop-up panel
+            self.assertIn("trident finished printing benchy.gcode.", deck.text)
+            self.assertNotIn("TIMER COMPLETE", deck.text)
+            self.assertIn(b"\x07", deck.raw)                # and the deck beeps
+            deck.key("x", 0.5)                               # any key closes it
+            deck.key("0", 1.0)
+            self.assertIn("!! trident finished printing benchy.gcode.", deck.text)
+        finally:
+            deck.close()
+            fake.close()
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
