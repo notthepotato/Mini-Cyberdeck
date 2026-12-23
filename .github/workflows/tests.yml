@@ -1,0 +1,33 @@
+name: Tests
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"   # Raspberry Pi OS Bookworm ships 3.11
+
+      - name: Install test dependencies
+        run: pip install meshtastic pyte
+
+      - name: Python compiles
+        run: python -m py_compile UI/*.py
+
+      - name: Shell scripts
+        run: |
+          for f in install.sh UI/*.sh; do bash -n "$f"; done
+          shellcheck -S warning install.sh UI/*.sh
+
+      - name: Unit and screen tests
+        run: python -m unittest discover -s tests -v

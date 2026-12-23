@@ -31,6 +31,7 @@ PORT_TEXT = 1
 PORT_ROUTING = 5
 PORT_MESHBOOST = 300          # MeshBoost status/control channel (local client only)
 
+MAX_TEXT_BYTES = 200         # what the Meshtastic apps allow in one text message
 HEARTBEAT_S = 60.0
 MB_POLL_S = 2.0
 SYNC_TIMEOUT_S = 20.0
@@ -371,6 +372,10 @@ class MeshLink:
         self._sync_started = 0.0
         self._next_heartbeat = 0.0
         self._last_mb = -1e9
+        self._mb_interval = MB_POLL_S
+        self.history_path = None
+        self._history_dirty = False
+        self._history_saved = 0.0
 
     # ---- logging ------------------------------------------------------------
     def _event(self, msg, level="info"):
@@ -547,6 +552,8 @@ class MeshLink:
     # ---- periodic work (called from the UI thread) -----------------------------
     def poll(self, mb_interval=MB_POLL_S):
         """Keep the API session alive and refresh MeshBoost status every mb_interval seconds."""
+        self._mb_interval = mb_interval
+        self.save_history()
         if not self.connected:
             return
         now = time.monotonic()
@@ -568,12 +575,16 @@ class MeshLink:
         return random.randint(1, 0x7FFFFFFF)
 
     def send_text(self, text, dest=BROADCAST, channel=0):
-        payload = text.encode("utf-8")[:200]
+        payload = text.encode("utf-8")
+        if len(payload) > MAX_TEXT_BYTES:
+            payload = payload[:MAX_TEXT_BYTES].decode("utf-8", "ignore").encode("utf-8")
+            text = payload.decode("utf-8")
         pid = self.new_id()
         pkt = enc_packet(dest, pid, PORT_TEXT, payload, channel=channel, want_ack=True)
         with self.lock:
             self.messages.append(Message(time.time(), self.my_num, dest, text, pid, mine=True, status="sending",
                                          channel=channel))
+            self._history_dirty = True
         try:
             self._send(to_radio_packet(pkt))
             return True
@@ -694,10 +705,15 @@ class MeshLink:
         if port == PORT_TEXT:
             if any(mm.pid == pid and mm.mine for mm in self.messages):
                 return                                      # our own broadcast echoed back
+            if any(mm.pid == pid and mm.frm == frm for mm in self.messages if not mm.mine):
+                return                                      # the same packet again (e.g. replayed after a resync)
             text = payload.decode("utf-8", "replace")
             self.messages.append(Message(time.time(), frm, to, text, pid, snr=snr, rssi=rssi, hops=hops,
                                          channel=g_int(p, 3)))
             self.unread += 1
+            self._history_dirty = True
+            if to == self.my_num:
+                self._event(f"DM from {self.name(frm)}: {text[:60]}", "ok")
         elif port == PORT_ROUTING:
             self._routing(frm, g_u32(data, 6), decode(payload) if payload else {})
         elif port == PORT_MESHBOOST and payload[:1] == b"{":
@@ -723,7 +739,70 @@ class MeshLink:
                     msg.status = "delivered"
                 elif msg.status != "delivered":
                     msg.status = "sent"                    # implicit ACK: a neighbor relayed it
+                self._history_dirty = True
                 return
+
+    # ---- chat history ---------------------------------------------------------
+    HISTORY_KEEP = 300
+
+    def load_history(self, path):
+        """Restore earlier chat from a JSON-lines file and keep saving to it."""
+        self.history_path = path
+        rows = []
+        try:
+            with open(path, encoding="utf-8", errors="replace") as f:
+                for line in f:
+                    try:
+                        rows.append(json.loads(line))
+                    except ValueError:
+                        continue                            # a torn or blank line
+        except OSError:
+            return 0
+        loaded = []
+        for r in rows[-self.HISTORY_KEEP:]:
+            if not isinstance(r, dict):
+                continue
+            try:
+                st = r.get("status", "")
+                if st == "sending":
+                    st = "not confirmed"                    # the deck closed before an answer came
+                loaded.append(Message(float(r["t"]), int(r["frm"]), int(r["to"]), str(r["text"]), int(r.get("pid", 0)),
+                                      mine=bool(r.get("mine")), status=st, snr=r.get("snr"), rssi=r.get("rssi"),
+                                      hops=r.get("hops"), channel=int(r.get("channel", 0))))
+            except (KeyError, TypeError, ValueError):
+                continue
+        with self.lock:
+            self.messages.extendleft(reversed(loaded))
+        return len(loaded)
+
+    def save_history(self, force=False):
+        """Write the chat out at most every few seconds (atomically), and on demand."""
+        if not self.history_path or not self._history_dirty:
+            return
+        now = time.monotonic()
+        if not force and now - self._history_saved < 5.0:
+            return
+        self._history_saved = now
+        with self.lock:
+            rows = [{"t": m.t, "frm": m.frm, "to": m.to, "text": m.text, "pid": m.pid, "mine": m.mine,
+                     "status": m.status, "snr": m.snr, "rssi": m.rssi, "hops": m.hops, "channel": m.channel}
+                    for m in list(self.messages)[-self.HISTORY_KEEP:]]
+            self._history_dirty = False
+        tmp = self.history_path + ".tmp"
+        try:
+            os.makedirs(os.path.dirname(self.history_path) or ".", exist_ok=True)
+            with open(tmp, "w", encoding="utf-8") as f:
+                for r in rows:
+                    f.write(json.dumps(r, ensure_ascii=False) + "\n")
+            os.replace(tmp, self.history_path)
+        except OSError:
+            self._history_dirty = True
+
+    def clear_history(self):
+        with self.lock:
+            self.messages.clear()
+            self._history_dirty = True
+        self.save_history(force=True)
 
     # ---- views for the UI -----------------------------------------------------
     def meshboost_view(self):
@@ -735,6 +814,8 @@ class MeshLink:
         sv = (mb.get("sv") or []) + [0] * 3
         ob = (mb.get("ob") or []) + [0] * 2
         lk = (mb.get("lk") or []) + [0] * 11
+        has_cl = isinstance(mb.get("cl"), list)
+        cl = (mb.get("cl") or []) + [0] * 2
         return {
             "version": mb.get("v", "?"), "ok": bool(mb.get("ok", 1)),
             "has_battery": bool(bat[0]), "battery": bat[1], "mv": bat[2], "ext": bool(bat[3]),
@@ -743,7 +824,9 @@ class MeshLink:
             "outbox_on": bool(ob[0]), "outbox_waiting": ob[1], "hops_on": bool(mb.get("hs", 0)),
             "link_any": bool(lk[0]), "rssi": lk[1], "snr": lk[2], "margin": lk[3], "avg": lk[4],
             "min": lk[5], "samples": lk[6], "sf": lk[7], "age": lk[8], "from": lk[9], "hops": lk[10],
-            "stale": time.monotonic() - self.mb_time > 3 * MB_POLL_S + 2,
+            "stale": time.monotonic() - self.mb_time > 3 * self._mb_interval + 2,
+            # MeshBoost 1.1+: apps receiving packets (the deck included) and how many are on Bluetooth
+            "clients": cl[0] if has_cl else None, "ble_clients": cl[1] if has_cl else None,
         }
 
     def message_list(self):

@@ -1,2 +1,5 @@
 __pycache__/
 cyberdeck.conf
+deck_notes.txt
+mesh_history.jsonl
+mesh_history.jsonl.tmp

@@ -70,6 +70,8 @@ except ImportError:
 VERSION = "1.0"
 HERE = os.path.dirname(os.path.abspath(__file__))
 NOTES_FILE = os.path.join(HERE, "deck_notes.txt")
+# MESH chat, kept across restarts
+MESH_HISTORY_FILE = os.environ.get("CYBERDECK_MESH_HISTORY") or os.path.join(HERE, "mesh_history.jsonl")
 PAGES = ["DASH", "FAN", "NET", "PROC", "TOOLS", "TERM", "PTEST", "SERIAL", "MESH", "VESPER"]
 MIN_W, MIN_H = 40, 12
 BOLD = curses.A_BOLD
@@ -2079,6 +2081,8 @@ class App:
         self.kit = Kit(self.log)
         self.serial = SerialLink(self.log, args.baud)
         self.mesh = meshlink.MeshLink(self.log) if meshlink else None
+        if self.mesh:
+            self.mesh.load_history(MESH_HISTORY_FILE)
         self.mesh_ports = []
         self.mesh_port_sel = 0
         self._mesh_ports_at = 0.0
@@ -2267,7 +2271,7 @@ class App:
                     self._mesh_auto_next = now + 30.0
         if self.mesh and self.mesh.connected:
             on_mesh = PAGES[self.page] == "MESH"
-            self.mesh.poll(2.0 if on_mesh else 15.0)
+            self.mesh.poll(3.0 if on_mesh else 15.0)
             if on_mesh:
                 self.mesh.unread = 0
         V = self.vesper
@@ -2304,6 +2308,7 @@ class App:
             self.tach.close()
             self.serial.close()
             if self.mesh:
+                self.mesh.save_history(force=True)
                 self.mesh.close()
 
     # ---- input --------------------------------------------------------------
@@ -2558,8 +2563,7 @@ class App:
         elif low == "y":
             M.request_config()
         elif low == "w":
-            with M.lock:
-                M.messages.clear()
+            M.clear_history()
             self.mesh_scroll = 0
         elif low in ("s", "x", "j", "c") and mb:
             cmd = {"s": "saver " + ("off" if mb["saver_on"] else "on"),
@@ -3760,7 +3764,7 @@ class App:
         if w >= 84:
             lw = max(36, min(50, w * 2 // 5))
             self.vstack(y0, 0, lw, h, [(4, 11 if mbv else 6, 0, False, self._mesh_boost),
-                                       (4, 6, 1, False, self._mesh_radio),
+                                       (4, 7 if mbv and mbv["clients"] is not None else 6, 1, False, self._mesh_radio),
                                        (3, 30, 2, True, self._mesh_nodes)])
             self._mesh_chat(y0, lw, h, w - lw)
         else:
@@ -3805,7 +3809,8 @@ class App:
              "Espressif USB JTAG.", C["dim"]),
             ("Over Wi-Fi instead: start the deck with --mesh 192.168.x.x", C["dim"]),
             ("With MeshBoost firmware you also get live link margin, battery time left and "
-             "switches for the saver, DM outbox and hop stretch.", C["pri"]),
+             "switches for the saver, DM outbox and hop stretch. MeshBoost 1.1+ also lets the "
+             "Meshtastic phone app stay connected over Bluetooth at the same time.", C["pri"]),
         ]
         yy = y + 1
         for text, a in paras:
@@ -3831,6 +3836,12 @@ class App:
             ("FW", M.fw or "?", C["txt"]),
             ("LINK", f"{M.target.replace('/dev/', '')}  rx {M.rx_frames} tx {M.tx_frames}", C["dim"]),
         ]
+        mb = M.meshboost_view()
+        if mb and mb["clients"] is not None:
+            others, ble = max(0, mb["clients"] - 1), mb["ble_clients"]
+            apps = "just the deck" if not others else (
+                f"deck + phone app (Bluetooth)" if others == 1 and ble else f"deck + {others} other app{'s' if others > 1 else ''}")
+            rows.insert(3, ("APPS", apps, C["ok"] if others else C["dim"]))
         for i, (lab, val, a) in enumerate(rows[: max(0, h - 2)]):
             P.put(y + 1 + i, x + 2, f"{lab:<6}", C["dim"])
             P.put(y + 1 + i, x + 8, clip(val, iw - 6), a)
@@ -3903,6 +3914,16 @@ class App:
         if not nodes:
             P.put(y + 1, x + 2, clip("no other nodes yet", iw), C["dim"])
             return
+        if vis >= 5:
+            # bottom row: the selected node's full name, id and battery
+            vis -= 1
+            n = nodes[self.mesh_sel]
+            bits = [n.long or n.label, n.node_id]
+            if n.battery:
+                bits.append("USB" if n.battery > 100 else f"{n.battery}%" + (f" {n.voltage:.2f}V" if n.voltage else ""))
+            if n.via_mqtt:
+                bits.append("MQTT")
+            P.put(y + h - 2, x + 2, clip(" · ".join(bits), iw), C["pri"])
         top = max(0, min(self.mesh_sel - vis + 1, len(nodes) - vis))
         now = time.time()
         floor = meshlink.demod_floor_db(M.sf)

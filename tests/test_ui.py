@@ -1,0 +1,139 @@
+"""Drives cyberdeck.py in a pseudo-terminal (rendered with pyte) through every page at a small and a large size,
+with a fake MeshBoost node on the MESH page. Catches crashes and layout errors that only show up on screen."""
+import fcntl
+import os
+import pty
+import select
+import signal
+import struct
+import sys
+import tempfile
+import termios
+import time
+import unittest
+
+import pyte
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+UI = os.path.join(HERE, "..", "UI")
+sys.path.insert(0, HERE)
+from fake_node import FakeNode  # noqa: E402
+
+PAGE_KEYS = "1234567890"
+
+
+class Deck:
+    def __init__(self, cols, rows, args=(), env=None):
+        self.cols, self.rows = cols, rows
+        self.tmp = tempfile.TemporaryDirectory()
+        self.pid, self.fd = pty.fork()
+        if self.pid == 0:
+            os.environ.update({"TERM": "xterm-256color", "COLUMNS": str(cols), "LINES": str(rows),
+                               "HOME": self.tmp.name, "CYBERDECK_MESH": "",
+                               "CYBERDECK_MESH_HISTORY": os.path.join(self.tmp.name, "mesh.jsonl")})
+            os.environ.update(env or {})
+            os.chdir(UI)
+            os.execvp(sys.executable, [sys.executable, "cyberdeck.py", "--no-boot", "--sim", "--no-mouse", *args])
+        fcntl.ioctl(self.fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
+        self.screen = pyte.Screen(cols, rows)
+        self.stream = pyte.ByteStream(self.screen)
+        self.raw = bytearray()
+
+    def pump(self, t):
+        end = time.time() + t
+        while time.time() < end:
+            r, _, _ = select.select([self.fd], [], [], 0.05)
+            if r:
+                try:
+                    data = os.read(self.fd, 65536)
+                except OSError:
+                    return
+                self.raw.extend(data)
+                self.stream.feed(data)
+
+    def key(self, k, wait=0.4):
+        os.write(self.fd, k.encode() if isinstance(k, str) else k)
+        self.pump(wait)
+
+    @property
+    def text(self):
+        return "\n".join(self.screen.display)
+
+    def alive(self):
+        try:
+            pid, _ = os.waitpid(self.pid, os.WNOHANG)
+            return pid == 0
+        except ChildProcessError:
+            return False
+
+    def close(self):
+        try:
+            os.write(self.fd, b"q")
+            self.pump(0.3)
+        except OSError:
+            pass
+        try:
+            os.kill(self.pid, signal.SIGKILL)
+            os.waitpid(self.pid, 0)
+        except (OSError, ChildProcessError):
+            pass
+        self.tmp.cleanup()
+
+
+class Pages(unittest.TestCase):
+    def visit_all(self, cols, rows):
+        node = FakeNode()
+        deck = Deck(cols, rows, ["--mesh", node.path])
+        try:
+            deck.pump(1.5)
+            for k in PAGE_KEYS:
+                deck.key(k, 0.6)
+                self.assertTrue(deck.alive(), f"crashed on page key {k} at {cols}x{rows}:\n{deck.raw[-2000:]!r}")
+                self.assertNotIn("Traceback", deck.text)
+            deck.key("9", 2.0)                                    # MESH, synced with the fake node
+            text = deck.text
+            self.assertIn("hello deck", text)
+            self.assertIn("MESHBOOST", text)
+            return deck, text
+        finally:
+            node.stop = True
+
+    def test_small_screen(self):
+        deck, _ = self.visit_all(80, 24)
+        deck.close()
+
+    def test_large_screen_shows_phone_app_and_node_detail(self):
+        deck, text = self.visit_all(132, 40)
+        try:
+            self.assertIn("deck + phone app (Bluetooth)", text)
+            self.assertIn("Peer node · !0badf00d", text)           # the selected node's name and id under NODES
+            deck.key("\x1bOB", 0.4)                               # down to the next node
+            self.assertIn("Far node · !0c0ffee0 · 77% 3.91V", deck.text)
+        finally:
+            deck.close()
+
+    def test_chat_send_and_history_survives_restart(self):
+        node = FakeNode()
+        deck = Deck(132, 40, ["--mesh", node.path])
+        hist = os.path.join(deck.tmp.name, "mesh.jsonl")
+        try:
+            deck.pump(1.5)
+            deck.key("9", 2.0)
+            deck.key("\r", 0.3)
+            for ch in "ping from test":
+                deck.key(ch, 0.02)
+            deck.key("\r", 1.0)
+            deck.key("\x1b", 0.3)
+            self.assertIn("ping from test", deck.text)
+            os.write(deck.fd, b"q")
+            deck.pump(1.0)
+            with open(hist, encoding="utf-8") as f:
+                saved = f.read()
+            self.assertIn("ping from test", saved)
+        finally:
+            node.stop = True
+            deck.close()
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

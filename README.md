@@ -323,12 +323,17 @@ only), so there's nothing to pip install.
 * **MESSAGES** — the primary channel, plus DMs. Your messages show a receipt:
   **✓** a neighbor relayed it, **✓✓** the other node confirmed it, **✗** it
   failed. With MeshBoost, a failed DM that's held in the outbox flips to **✓✓**
-  when it's delivered later.
+  when it's delivered later. The chat is kept across restarts in
+  `UI/mesh_history.jsonl` (the last 300 messages; **W** wipes it), and DMs to you
+  also show up in the deck's log.
 * **NODES** — everyone the node has heard, direct neighbors first. Each one shows
   its hop count and age, and direct neighbors get their **link margin**: how
   many dB of fade the link can take before packets stop decoding, measured
-  against the real decode floor of your modem preset.
-* **RADIO** — node name and ID, region, preset, hop limit and firmware.
+  against the real decode floor of your modem preset. The bottom line shows the
+  selected node's full name, ID and battery.
+* **RADIO** — node name and ID, region, preset, hop limit and firmware. With
+  MeshBoost 1.1+ it also shows which other apps are connected (for example the
+  Meshtastic app on your phone over Bluetooth).
 * **MESHBOOST** — live link margin with its average and worst value, battery
   level and estimated time left, and the battery saver, DM outbox and hop
   stretch switches. On stock firmware this box says so and the rest still works.
@@ -447,6 +452,9 @@ the CPU passes 80°C, or the Pi reports under-voltage.
   CLI, a web client) has the node's port open. Close it, then press **D** and
   **O**. If the port says *permission denied*, run the same `dialout` fix as
   SERIAL.
+* **The phone app and the deck each miss messages**: on stock Meshtastic and
+  MeshBoost 1.0, every message goes to whichever app reads it first. Update the
+  T-Beam to MeshBoost 1.1 or newer and both get everything.
 * **T-Beam screen shows static and the deck can't find it**: the firmware
   isn't starting (static is the display's memory before anything has drawn on
   it). This is what a Meshtastic 2.7 node does after a settings-keeping update
@@ -462,6 +470,16 @@ the CPU passes 80°C, or the Pi reports under-voltage.
   `journalctl -u vesper -n 30`. "isn't running" means the service is stopped
   (`sudo systemctl start vesper`). If replies say the Claude login isn't
   working, run `bash ~/Vesper/login.sh`, then press **R** on the page.
+
+## Development
+
+The tests drive `meshlink.py` against a fake MeshBoost node built from the
+official Meshtastic protobufs, and run `cyberdeck.py` in a pseudo-terminal
+through every page at 80×24 and 132×40. GitHub Actions runs them, plus
+ShellCheck on the scripts, on every push.
+
+    pip install meshtastic pyte
+    python -m unittest discover -s tests -v
 
 ## License
 
