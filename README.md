@@ -323,7 +323,9 @@ only), so there's nothing to pip install.
 * **MESSAGES** — the primary channel, plus DMs. Your messages show a receipt:
   **✓** a neighbor relayed it, **✓✓** the other node confirmed it, **✗** it
   failed. With MeshBoost, a failed DM that's held in the outbox flips to **✓✓**
-  when it's delivered later. The chat is kept across restarts in
+  when it's delivered later. With MeshBoost 1.1+, messages you type in the
+  Meshtastic phone app show up here too, marked "sent from the phone". The chat
+  is kept across restarts in
   `UI/mesh_history.jsonl` (the last 300 messages; **W** wipes it), and DMs to you
   also show up in the deck's log.
 * **NODES** — everyone the node has heard, direct neighbors first. Each one shows

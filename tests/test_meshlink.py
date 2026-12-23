@@ -142,6 +142,23 @@ class EndToEnd(LinkCase):
         L.poll(15.0)                                      # off the MESH page the deck asks every 15 s
         self.assertFalse(L.meshboost_view()["stale"])
 
+    def test_message_sent_from_the_phone_shows_as_ours(self):
+        L = self.link
+        self.wait(lambda: L.message_list())
+        fr = mesh_pb2.FromRadio()                         # MeshBoost 1.1 copies what the phone app sends
+        p = fr.packet
+        setattr(p, "from", MY)
+        p.to, p.id = PEER, 0x4242
+        p.decoded.portnum = 1
+        p.decoded.payload = "typed on the phone".encode()
+        self.node.send(fr)
+        self.wait(lambda: any(m.text == "typed on the phone" for m in L.message_list()))
+        m = next(m for m in L.message_list() if m.text == "typed on the phone")
+        self.assertEqual((m.mine, m.to, m.status), (True, PEER, "sent from the phone"))
+        ok = mesh_pb2.Routing()
+        self.node.reply_packet(PEER, MY, 5, ok.SerializeToString(), 0x4242)   # the peer's ACK, fanned out too
+        self.wait(lambda: self.status("typed on the phone") == "delivered")
+
     def test_same_packet_twice_is_one_message(self):
         L = self.link
         self.wait(lambda: L.message_list())

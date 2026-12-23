@@ -708,6 +708,13 @@ class MeshLink:
             if any(mm.pid == pid and mm.frm == frm for mm in self.messages if not mm.mine):
                 return                                      # the same packet again (e.g. replayed after a resync)
             text = payload.decode("utf-8", "replace")
+            if frm and frm == self.my_num:
+                # MeshBoost 1.1+: something the phone app (or another app) on this node sent. Shown as ours,
+                # and its receipts update like ours.
+                self.messages.append(Message(time.time(), frm, to, text, pid, mine=True, status="sent from the phone",
+                                             channel=g_int(p, 3)))
+                self._history_dirty = True
+                return
             self.messages.append(Message(time.time(), frm, to, text, pid, snr=snr, rssi=rssi, hops=hops,
                                          channel=g_int(p, 3)))
             self.unread += 1
