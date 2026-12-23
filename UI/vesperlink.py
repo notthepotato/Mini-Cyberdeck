@@ -58,7 +58,7 @@ class Msg:
 
     def __init__(self, who, text, meta="", err=False, brain=None):
         self.t = time.time()
-        self.who = who            # "me", "ai" or "sys"
+        self.who = who            # "me", "ai", "sys" or "alert" (a reminder or printer alert VESPER sent)
         self.text = text
         self.meta = meta
         self.err = err
@@ -85,6 +85,8 @@ class VesperLink:
         self._target = target
         self._polling = False
         self._next_poll = 0.0
+        self._last_event = None        # newest VESPER event id seen; None until the first poll
+        self.new_alerts = 0            # reminders / printer alerts the UI hasn't announced yet
         self.configure(target)
 
     # ---- setup -------------------------------------------------------------
@@ -187,8 +189,33 @@ class VesperLink:
                 self.error = self._explain(e) if e.code != 404 else ""   # older VESPER without /status
             except (urllib.error.URLError, OSError, ValueError) as e:
                 self.error = self._explain(e)
+            self._poll_events()
         finally:
             self._polling = False
+
+    def _poll_events(self):
+        """Reminders and printer alerts (VESPER 0.3+). The first poll only notes where the list is, so a
+        restart of the deck doesn't replay old alerts."""
+        try:
+            r = self._request("GET", f"/events?after={self._last_event or 0}")
+        except (urllib.error.URLError, OSError, ValueError):
+            return                                   # older VESPER without /events, or a blip
+        last = int(r.get("last") or 0)
+        if self._last_event is None:
+            self._last_event = last                  # first poll: start from here, don't replay old alerts
+            return
+        if last < self._last_event:
+            self._last_event = 0                     # VESPER restarted and counts from 1 again: fetch all of them
+            return
+        for ev in r.get("events") or []:
+            text = str(ev.get("text") or "")
+            if not text:
+                continue
+            self._add(Msg("alert", text))
+            self.log.add(f"vesper: {text}", "warn")
+            self.unread += 1
+            self.new_alerts += 1
+        self._last_event = max(last, self._last_event)
 
     def _service_state(self):
         if not self.dir or not shutil.which("systemctl"):

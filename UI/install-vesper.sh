@@ -165,6 +165,21 @@ else
     say "      only this deck can reach it (re-run this script to change that)"
 fi
 
+ntfy_now="$(env_value VESPER_NTFY_URL)"
+if [ -n "$ntfy_now" ]; then
+    say "      phone alerts go to the ntfy topic ${ntfy_now##*/}"
+else
+    say "      VESPER can push reminders and \"print finished\" alerts to your phone with the free"
+    say "      ntfy app (they always show on the deck)."
+    if ask "      Set up phone alerts? [y/N]" n; then
+        topic="vesper-$(python3 -c 'import secrets; print(secrets.token_hex(6))')"
+        set_env VESPER_NTFY_URL "https://ntfy.sh/$topic"
+        say "      In the ntfy app on your iPhone, tap + and subscribe to this topic:"
+        say "          $topic"
+        say "      (keep the name private: anyone who knows it can read the alerts)"
+    fi
+fi
+
 if sudo systemctl enable --now vesper >/dev/null 2>&1 && sudo systemctl restart vesper; then
     up=0
     port="$(env_value VESPER_PORT)"

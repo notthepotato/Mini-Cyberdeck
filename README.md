@@ -380,8 +380,9 @@ SERIAL page at the same time.
 ## VESPER — AI assistant (page 0)
 
 [VESPER](https://github.com/notthepotato/Vesper) is my own assistant:
-questions, web search, weather, my Klipper printers' status, and notes it
-remembers. It runs on the deck as a service, and my iPhone can talk to the same
+questions, web search, weather, exact math, world time, Wikipedia, my Klipper
+printers (status, pause/resume, and cancel after a spoken "yes"), reminders, the
+deck's own health, and notes it remembers. It runs on the deck as a service, and my iPhone can talk to the same
 brain from anywhere with a Siri Shortcut over Tailscale. Everyday questions are
 answered on the deck by a local model (an abliterated Qwen3.5 in Ollama), so
 they're free and work offline; only questions that need the web or real smarts
@@ -398,6 +399,11 @@ the deck never freezes while it thinks.
   on-device or claude) and, for Claude, why it was sent there. Follow-ups within
   10 minutes keep context. Start a message with "ask Claude" to send it straight
   to Claude.
+* **Alerts** — reminders you set ("remind me in 20 minutes to check the print")
+  and printers finishing, failing or being cancelled show up in COMMS marked
+  **!!**, go to the log, and make the deck beep until you press a key, on any
+  page (VESPER 0.3+). The installer can also send them to your phone with the
+  free ntfy app.
 
 | Key | Does |
 |-----|------|
@@ -410,7 +416,8 @@ the deck never freezes while it thinks.
 `install-autostart.sh`). It downloads VESPER to `~/Vesper`, installs it,
 walks you through the Claude login (a link you can finish on your phone),
 offers to set up the local model (Ollama plus a 4B model on an 8 GB Pi, 2B on
-4 GB; a few GB to download once), asks whether your iPhone should reach it too,
+4 GB; a few GB to download once), asks whether your iPhone should reach it too
+and whether alerts should reach your phone (ntfy),
 starts the `vesper` service and points this page at it. Re-run it any time to update VESPER. VESPER needs a
 64-bit OS (64-bit Raspberry Pi OS on the Pi 5).
 

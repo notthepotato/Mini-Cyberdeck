@@ -2277,9 +2277,12 @@ class App:
         V = self.vesper
         if V and V.configured:
             on_vesper = PAGES[self.page] == "VESPER"
-            V.poll(3.0 if on_vesper else 30.0)
+            V.poll(3.0 if on_vesper else 10.0)     # 10 s off the page, so reminders still pop up on time
             if on_vesper:
                 V.unread = 0
+            if V.new_alerts:
+                V.new_alerts = 0
+                self.alarm = True                  # beep until a key is pressed
         if self.timer.check():
             self.alarm = True
             self.log.add("countdown timer complete", "warn")
@@ -4038,9 +4041,9 @@ class App:
         yy = y + 1 + self._vesper_banner(y + 1, x + 2, h - 2, w - 4, C["pri"] | BOLD)
         paras = [
             (V.why[:1].upper() + V.why[1:] + "." if V.why else "", C["warn"] | BOLD),
-            ("VESPER is your Claude-powered assistant: questions, web search, weather, your Klipper "
-             "printers and notes it remembers. It runs on this deck on your Claude Pro plan, and your "
-             "iPhone can talk to it too.", C["txt"]),
+            ("VESPER is your AI assistant: questions, web search, weather, math, reminders, your Klipper "
+             "printers and notes it remembers. Most answers come from a model on this deck; Claude (your "
+             "Pro plan) only steps in when needed. Your iPhone can talk to it too.", C["txt"]),
             ("To install it, run this in the deck's folder:", C["txt"]),
             ("    bash UI/install-vesper.sh", C["acc"] | BOLD),
             ("then press R here.", C["txt"]),
@@ -4167,6 +4170,9 @@ class App:
                     disp.append((seg, C["warn"] if m.err else C["pri"] | BOLD))
                 if m.meta and iw > 20:
                     disp.append(("      " + m.meta, C["dim"]))
+            elif m.who == "alert":
+                for seg in wordwrap(f"{ts} !! {m.text}", iw):
+                    disp.append((seg, C["acc"] | BOLD))
             else:
                 for seg in wordwrap(f"{ts} ── {m.text}", iw):
                     disp.append((seg, C["crit"] if m.err else C["dim"]))
@@ -4176,8 +4182,9 @@ class App:
         if not disp:
             disp = [(seg, C["dim"]) for seg in wordwrap(
                 f"Press ENTER and ask {V.name.title()} anything: \"what's the weather\", \"how's the Trident "
-                "doing\", \"remember the 0.6 nozzle is on\". Follow-ups keep the conversation going for "
-                "10 minutes; N starts a fresh one.", iw)]
+                "doing\", \"remind me in 20 minutes to check the print\", \"4.7k in parallel with 10k\", "
+                "\"how's the deck\". Follow-ups keep the conversation going for 10 minutes; N starts a fresh "
+                "one. Reminders and printer alerts pop up here with a beep.", iw)]
         elif disp[-1][0] == "":
             disp.pop()
         self.vesper_max_scroll = max(0, len(disp) - vis)
