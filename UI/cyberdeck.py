@@ -3978,7 +3978,7 @@ class App:
                 if st.startswith("failed") and "max retries" in st and mb and mb["outbox_on"] and mb["outbox_waiting"]:
                     st = "held in outbox, retries when they're heard"
                 icon = {"sending": "…", "sent": "✓", "delivered": "✓✓"}.get(st, "✗" if st.startswith(("failed", "not")) else "·")
-                head, a = f"{ts} ME {dest}» ", C["acc"]
+                head, a = f"{ts} ME{'·PHONE' if m.via == 'phone' else ''} {dest}» ", C["acc"]
                 sa = C["ok"] if st == "delivered" else C["crit"] if icon == "✗" else C["dim"]
                 for seg in wordwrap(head + m.text, iw):
                     disp.append((seg, a | BOLD))

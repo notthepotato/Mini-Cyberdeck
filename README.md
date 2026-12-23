@@ -324,7 +324,7 @@ only), so there's nothing to pip install.
   **✓** a neighbor relayed it, **✓✓** the other node confirmed it, **✗** it
   failed. With MeshBoost, a failed DM that's held in the outbox flips to **✓✓**
   when it's delivered later. With MeshBoost 1.1+, messages you type in the
-  Meshtastic phone app show up here too, marked "sent from the phone". The chat
+  Meshtastic phone app show up here too, marked **ME·PHONE**. The chat
   is kept across restarts in
   `UI/mesh_history.jsonl` (the last 300 messages; **W** wipes it), and DMs to you
   also show up in the deck's log.

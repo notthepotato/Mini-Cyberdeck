@@ -300,11 +300,12 @@ class Node:
 
 
 class Message:
-    __slots__ = ("t", "frm", "to", "text", "pid", "status", "mine", "snr", "rssi", "hops", "channel")
+    __slots__ = ("t", "frm", "to", "text", "pid", "status", "mine", "snr", "rssi", "hops", "channel", "via")
 
-    def __init__(self, t, frm, to, text, pid, mine=False, status="", snr=None, rssi=None, hops=None, channel=0):
+    def __init__(self, t, frm, to, text, pid, mine=False, status="", snr=None, rssi=None, hops=None, channel=0, via=""):
         self.t, self.frm, self.to, self.text, self.pid = t, frm, to, text, pid
         self.mine, self.status, self.snr, self.rssi, self.hops, self.channel = mine, status, snr, rssi, hops, channel
+        self.via = via              # "phone": sent from the phone app on the same node, not from the deck
 
 
 def usb_label(dev):
@@ -711,8 +712,8 @@ class MeshLink:
             if frm and frm == self.my_num:
                 # MeshBoost 1.1+: something the phone app (or another app) on this node sent. Shown as ours,
                 # and its receipts update like ours.
-                self.messages.append(Message(time.time(), frm, to, text, pid, mine=True, status="sent from the phone",
-                                             channel=g_int(p, 3)))
+                self.messages.append(Message(time.time(), frm, to, text, pid, mine=True, status="sent",
+                                             channel=g_int(p, 3), via="phone"))
                 self._history_dirty = True
                 return
             self.messages.append(Message(time.time(), frm, to, text, pid, snr=snr, rssi=rssi, hops=hops,
@@ -775,7 +776,7 @@ class MeshLink:
                     st = "not confirmed"                    # the deck closed before an answer came
                 loaded.append(Message(float(r["t"]), int(r["frm"]), int(r["to"]), str(r["text"]), int(r.get("pid", 0)),
                                       mine=bool(r.get("mine")), status=st, snr=r.get("snr"), rssi=r.get("rssi"),
-                                      hops=r.get("hops"), channel=int(r.get("channel", 0))))
+                                      hops=r.get("hops"), channel=int(r.get("channel", 0)), via=str(r.get("via", ""))))
             except (KeyError, TypeError, ValueError):
                 continue
         with self.lock:
@@ -792,7 +793,8 @@ class MeshLink:
         self._history_saved = now
         with self.lock:
             rows = [{"t": m.t, "frm": m.frm, "to": m.to, "text": m.text, "pid": m.pid, "mine": m.mine,
-                     "status": m.status, "snr": m.snr, "rssi": m.rssi, "hops": m.hops, "channel": m.channel}
+                     "status": m.status, "snr": m.snr, "rssi": m.rssi, "hops": m.hops, "channel": m.channel,
+                     "via": m.via}
                     for m in list(self.messages)[-self.HISTORY_KEEP:]]
             self._history_dirty = False
         tmp = self.history_path + ".tmp"

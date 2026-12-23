@@ -154,7 +154,7 @@ class EndToEnd(LinkCase):
         self.node.send(fr)
         self.wait(lambda: any(m.text == "typed on the phone" for m in L.message_list()))
         m = next(m for m in L.message_list() if m.text == "typed on the phone")
-        self.assertEqual((m.mine, m.to, m.status), (True, PEER, "sent from the phone"))
+        self.assertEqual((m.mine, m.to, m.status, m.via), (True, PEER, "sent", "phone"))
         ok = mesh_pb2.Routing()
         self.node.reply_packet(PEER, MY, 5, ok.SerializeToString(), 0x4242)   # the peer's ACK, fanned out too
         self.wait(lambda: self.status("typed on the phone") == "delivered")
