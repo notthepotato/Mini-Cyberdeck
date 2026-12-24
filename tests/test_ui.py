@@ -141,7 +141,8 @@ class VesperPage(unittest.TestCase):
         fake = FakeVesper(alerts={"reminders": 2, "push": True, "push_error": None, "last_event_id": 0,
                                   "next_reminder": {"id": 1, "due": time.time() + 1200, "text": "check the print"}})
         fake.extra = {"calendar": {"today": 1, "next": {"title": "Dentist", "start": time.time() + 3600},
-                                   "linked": {"home": "HTTP 404"}}}
+                                   "linked": {"home": "HTTP 404"}},
+                      "voice": {"state": "idle", "wake": "hey Vesper", "error": None, "exchanges": []}}
         deck = Deck(132, 40, ["--vesper", fake.url], env={"CYBERDECK_VESPER_TOKEN": TOKEN})
         try:
             deck.pump(1.5)
@@ -151,6 +152,11 @@ class VesperPage(unittest.TestCase):
             self.assertIn("ntfy · on", text)
             self.assertRegex(text, r"NEXT\s+\d\d:\d\d Dentist")
             self.assertIn("can't read home", text)
+            self.assertIn('V to talk · or "hey Vesper"', text)
+            self.assertIn("V TALK", text)
+            deck.key("v", 1.0)
+            self.assertIn("LISTENING", deck.text)
+            fake.extra["voice"]["state"] = "idle"
             self.assertIn("math · wiki · time", text)
             deck.key("1", 1.0)                               # alerts pop up on any page
             fake.add("printer", "trident finished printing benchy.gcode.")

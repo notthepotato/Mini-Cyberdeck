@@ -90,6 +90,7 @@ class VesperLink:
         self._last_event = None        # newest VESPER event id seen; None until the first poll
         self.new_alerts = 0            # reminders / printer alerts the UI hasn't announced yet
         self.last_alert = ""
+        self._voice_t = None           # newest spoken exchange shown; None until the first poll
         self._mesh_next = 0.0
         self._mesh_busy = False
         self._mesh_last = None         # the picture VESPER already has
@@ -193,6 +194,7 @@ class VesperLink:
             try:
                 self.status = self._request("GET", "/status")
                 self.error = ""
+                self._voice_exchanges()
             except urllib.error.HTTPError as e:
                 self.status = {}
                 self.error = self._explain(e) if e.code != 404 else ""   # older VESPER without /status
@@ -226,6 +228,45 @@ class VesperLink:
             self.unread += 1
             self.new_alerts += 1
         self._last_event = max(last, self._last_event)
+
+    # ---- voice (VESPER 0.6+) ----------------------------------------------------
+    @property
+    def voice(self):
+        """What VESPER's voice is doing ({"state": "listening", ...}), or None if it isn't set up."""
+        v = self.status.get("voice")
+        return v if isinstance(v, dict) else None
+
+    @property
+    def talking(self):
+        return bool(self.voice) and self.voice.get("state") in ("listening", "thinking", "speaking")
+
+    def talk(self):
+        """Push to talk: open the microphone, or cancel / interrupt if it's already busy."""
+        if not self.voice:
+            return False
+
+        def work():
+            try:
+                v = self._request("POST", "/voice", {"action": "listen"})
+                self.status = {**self.status, "voice": v}
+            except (urllib.error.URLError, OSError, ValueError) as e:
+                self._add(Msg("sys", self._explain(e), err=True))
+            self.poll_now()
+        threading.Thread(target=work, daemon=True).start()
+        return True
+
+    def _voice_exchanges(self):
+        """Things said out loud join the chat here too."""
+        if not self.voice:
+            return
+        rows = [r for r in self.voice.get("exchanges") or [] if isinstance(r, dict) and r.get("t")]
+        if self._voice_t is not None:                # the first poll only notes where we are
+            for r in rows:
+                if r["t"] > self._voice_t:
+                    self._add(Msg("me", str(r.get("you") or "")))
+                    self._add(Msg("ai", str(r.get("reply") or ""), " · ".join(self._meta(r) + ["spoken"]), brain=r.get("brain")))
+                    self.unread += 1
+        self._voice_t = max([r["t"] for r in rows] + [self._voice_t or 0.0])
 
     # ---- mesh ------------------------------------------------------------------
     # The deck owns the radio's USB port, so VESPER (0.4+) gets the chat and node list from here and hands
@@ -310,14 +351,15 @@ class VesperLink:
         threading.Thread(target=self._ask_worker, args=(text,), daemon=True).start()
         return True
 
+    @staticmethod
+    def _meta(r):
+        meta = [BRAIN_LABELS[r["brain"]]] if r.get("brain") in BRAIN_LABELS else []
+        return meta + ([f"{r['seconds']:.1f}s"] if r.get("seconds") is not None else [])
+
     def _ask_worker(self, text):
         try:
             r = self._request("POST", "/ask", {"text": text}, timeout=ASK_TIMEOUT)
-            meta = []
-            if r.get("brain") in BRAIN_LABELS:
-                meta.append(BRAIN_LABELS[r["brain"]])
-            if r.get("seconds") is not None:
-                meta.append(f"{r['seconds']:.1f}s")
+            meta = self._meta(r)
             if r.get("cost_usd") is not None:
                 meta.append(f"${r['cost_usd']:.4f}")
             if r.get("new_conversation"):
@@ -365,6 +407,8 @@ class VesperLink:
             return "NOT INSTALLED"
         if self.busy:
             return "THINKING"
+        if self.talking:
+            return self.voice["state"].upper()
         if self.online is None:
             return "CHECKING"
         return "ONLINE" if self.online else "OFFLINE"

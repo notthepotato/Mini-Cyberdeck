@@ -408,6 +408,10 @@ the deck never freezes while it thinks.
   free ntfy app.
 * **Calendar** — VESPER (0.5+) keeps a calendar and can read the one on your
   phone. The box shows the next event, and a heads-up pops up 15 minutes before.
+* **Voice** — with a USB microphone and a speaker, press **V** on any page and
+  talk; it answers out loud, and what was said shows in COMMS. "Hey Vesper"
+  works too if you turn it on. No audio leaves the deck. Set it up with
+  `bash ~/Vesper/voice.sh` (VESPER 0.6+; the installer offers it).
 * **Mesh** — with a T-Beam connected on the MESH page, VESPER (0.4+) can read
   the mesh chat ("any new mesh messages?", "who's on the mesh?") and send for
   you ("tell Dave on the mesh I'm on my way"). It repeats the message and the
@@ -418,6 +422,7 @@ the deck never freezes while it thinks.
 | **Enter** | ask something (Enter sends, Esc leaves) |
 | **N** | start a new conversation (its saved notes stay) |
 | **W** | wipe the screen · **PgUp/PgDn** scroll |
+| **V** | talk (from any page); again to cancel or interrupt |
 | **R** | re-check: picks up a fresh install or a new login |
 
 **Set it up in one go:** `bash UI/install-vesper.sh` (it's also step 5 of

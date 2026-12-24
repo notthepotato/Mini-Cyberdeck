@@ -22,6 +22,7 @@ class FakeVesper:
         self.alerts = alerts
         self.asked = []
         self.extra = {}                      # more /status keys
+        self.voice_posts = []
         self.mesh = []                       # what the deck posted to /mesh
         self.mesh_send = []                  # messages to hand it
         self.mesh_full = False
@@ -68,6 +69,10 @@ class FakeVesper:
                 if self.path == "/ask":
                     outer.asked.append(body.get("text"))
                     return self._json(200, {"reply": "On it.", "brain": "local", "seconds": 1.2})
+                if self.path == "/voice":
+                    outer.voice_posts.append(body)
+                    outer.extra["voice"]["state"] = "listening"
+                    return self._json(200, outer.extra["voice"])
                 if self.path == "/mesh" and outer.has_events:
                     outer.mesh.append(body)
                     send, outer.mesh_send = outer.mesh_send, []
@@ -147,6 +152,28 @@ class VesperLinkTest(unittest.TestCase):
         self.poll()                                          # notices the restart
         self.poll()                                          # fetches from the start
         self.assertEqual(self.alerts(), ["Reminder: overdue, fired at start"])
+
+    def test_voice(self):
+        self.poll()
+        self.assertFalse(self.v.talk(), "no voice set up")
+        old = {"id": 1, "t": 5.0, "you": "old", "reply": "old", "brain": "local", "seconds": 1.0}
+        self.fake.extra["voice"] = {"state": "idle", "wake": None, "error": None, "exchanges": [old]}
+        self.poll()
+        self.assertEqual(self.v.message_list(), [], "what was said before the deck started isn't replayed")
+        self.assertTrue(self.v.talk())
+        for _ in range(200):
+            if self.v.state() == "LISTENING":
+                break
+            time.sleep(0.01)
+        self.assertEqual((self.v.state(), self.fake.voice_posts), ("LISTENING", [{"action": "listen"}]))
+        self.fake.extra["voice"].update(state="idle", exchanges=[old, {
+            "id": 2, "t": 9.0, "you": "what time is it?", "reply": "It's 5 PM.", "brain": "instant", "seconds": 0.01}])
+        self.poll()
+        self.poll()
+        self.assertEqual([(m.who, m.text) for m in self.v.message_list()],
+                         [("me", "what time is it?"), ("ai", "It's 5 PM.")])
+        self.assertEqual(self.v.message_list()[1].meta, "instant · 0.0s · spoken")
+        self.assertEqual(self.v.state(), "ONLINE")
 
     def test_older_vesper_without_events(self):
         self.fake.has_events = False

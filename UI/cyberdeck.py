@@ -2285,7 +2285,7 @@ class App:
             if on_vesper and not self._was_on_vesper:
                 V.poll_now()                       # fresh status as soon as the page opens
             self._was_on_vesper = on_vesper
-            V.poll(3.0 if on_vesper else 10.0)     # 10 s off the page, so reminders still pop up on time
+            V.poll(0.4 if V.talking else 3.0 if on_vesper else 10.0)     # 10 s off the page, so reminders still pop up on time
             if on_vesper:
                 V.unread = 0
             if self.mesh:
@@ -2374,6 +2374,8 @@ class App:
             self.begin_input("cmd")
         elif low == "p":
             self.overlay = "power"
+        elif low == "v" and self.vesper and self.vesper.voice:
+            self.vesper.talk()                       # push to talk, from any page
         else:
             self.page_key(k, ch, low)
 
@@ -2930,7 +2932,7 @@ class App:
                       ("J", "HOPS"), ("C", "CLR OUTBOX"), ("D", "CLOSE")]
                      if self.mesh and self.mesh.connected else
                      [("[ ]", "PORT"), ("O", "OPEN"), ("R", "RESCAN")]),
-            "VESPER": ([("ENTER", "ASK"), ("N", "NEW CHAT"), ("W", "WIPE"), ("R", "RECHECK"), ("PGUP/DN", "SCROLL")]
+            "VESPER": ([("ENTER", "ASK")] + ([("V", "TALK")] if self.vesper and self.vesper.voice else []) + [("N", "NEW CHAT"), ("W", "WIPE"), ("R", "RECHECK"), ("PGUP/DN", "SCROLL")]
                        if self.vesper and self.vesper.configured else [("R", "RECHECK")]),
         }.get(PAGES[self.page], [])
         hints = page_hints + [("0-9", "PAGE"), ("!", "CMD"), ("M", "MATRIX"), ("P", "POWER")]
@@ -4078,6 +4080,8 @@ class App:
             "ONLINE": ("ONLINE", C["ok"] | BOLD),
             "OFFLINE": ("OFFLINE", C["crit"] | BOLD),
             "THINKING": (f"THINKING {self._spin()}", C["warn"] | BOLD),
+            "LISTENING": (f"LISTENING {self._spin()}", C["acc"] | BOLD),
+            "SPEAKING": (f"SPEAKING {self._spin()}", C["acc"] | BOLD),
         }.get(st, (st + "." * (self.frame // 4 % 4), C["dim"]))
         P.box(y, x, h, w, V.name, tag=tag, tag_attr=ta)
         iw = w - 4
@@ -4147,6 +4151,10 @@ class App:
                     rows.append(("NEXT", "calendar clear", C["dim"]))
                 if bad:
                     rows.append(("CAL", f"can't read {', '.join(bad)}", C["warn"]))
+            if V.voice:                              # VESPER 0.6+ with voice.sh run
+                rows.append(("VOICE", V.voice["error"] if V.voice.get("error") else "V to talk" + (
+                    f" · or \"{V.voice['wake']}\"" if V.voice.get("wake") else ""),
+                    C["warn"] if V.voice.get("error") else C["txt"]))
             ms = s.get("mesh")
             if isinstance(ms, dict) and self.mesh:   # VESPER 0.4+: it can read and send on the mesh
                 rows.append(("MESH", f"{ms.get('nodes', 0)} nodes · {ms.get('unread', 0)} unread" if ms.get("connected")
@@ -4221,7 +4229,7 @@ class App:
                 for seg in wordwrap(f"{ts} ── {m.text}", iw):
                     disp.append((seg, C["crit"] if m.err else C["dim"]))
             disp.append(("", C["txt"]))
-        if V.busy:
+        if V.busy or V.state() == "THINKING":
             disp.append((f"      {V.name} is thinking {self._spin()}", C["warn"]))
         if not disp:
             disp = [(seg, C["dim"]) for seg in wordwrap(
@@ -4259,6 +4267,7 @@ class App:
             ("! or :           run a shell command", tx),
             ("M                matrix screensaver", tx),
             ("P                power menu (reboot / shutdown)", tx),
+            ("V                talk to VESPER (once voice.sh is set up)", tx),
             ("? or H           this help        Q  quit", tx),
             ("", tx),
             ("PAGES", hd),

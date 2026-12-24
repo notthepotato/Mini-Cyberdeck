@@ -10,8 +10,9 @@
 #   4. logs VESPER in to your Claude Pro account (a link you can finish on your phone)
 #   5. optionally sets up the on-device brain (Ollama + an abliterated Qwen3.5), so everyday
 #      questions are answered on the deck and don't count toward your Claude plan
-#   6. decides who can reach it (just the deck, or your iPhone too) and starts it
-#   7. points the CYBERDECK page at it
+#   6. optionally sets up talking to it on the deck (microphone, speaker, "Hey Vesper")
+#   7. decides who can reach it (just the deck, or your iPhone too) and starts it
+#   8. points the CYBERDECK page at it
 #
 # VESPER lives in ~/Vesper (set VESPER_DIR to put it somewhere else).
 # Undo: sudo systemctl disable --now vesper, delete ~/Vesper, and remove the
@@ -52,7 +53,7 @@ fi
 say "== CYBERDECK VESPER add-on =="
 
 # -- 1 ----------------------------------------------------------------------------
-say "[1/7] Checking files and system..."
+say "[1/8] Checking files and system..."
 for f in cyberdeck.py vesperlink.py; do
     if [ ! -f "$DIR/$f" ]; then
         say "      $f is missing from $DIR. Copy it from the repo's UI folder (git pull), then re-run."
@@ -72,7 +73,7 @@ if ! command -v git >/dev/null 2>&1; then
 fi
 
 # -- 2 ----------------------------------------------------------------------------
-say "[2/7] Getting VESPER..."
+say "[2/8] Getting VESPER..."
 FIRST_INSTALL=1
 [ -f "$VDIR/.env" ] && FIRST_INSTALL=0
 if [ -d "$VDIR/.git" ]; then
@@ -94,7 +95,7 @@ else
 fi
 
 # -- 3 ----------------------------------------------------------------------------
-say "[3/7] Installing VESPER (Python packages, vesper service)..."
+say "[3/8] Installing VESPER (Python packages, vesper service)..."
 say "      this takes a few minutes the first time; it may ask for your sudo password"
 if ! (cd "$VDIR" && bash install.sh >/tmp/vesper-install.log 2>&1); then
     say "      VESPER's installer failed. Last lines of /tmp/vesper-install.log:"
@@ -104,7 +105,7 @@ fi
 say "      done ($(grep -m1 'Claude Code CLI' /tmp/vesper-install.log | sed 's/^ *//'))"
 
 # -- 4 ----------------------------------------------------------------------------
-say "[4/7] Claude login..."
+say "[4/8] Claude login..."
 LOGGED_IN=0
 if [ -n "$(env_value CLAUDE_CODE_OAUTH_TOKEN)" ]; then
     LOGGED_IN=1
@@ -127,7 +128,7 @@ else
 fi
 
 # -- 5 ----------------------------------------------------------------------------
-say "[5/7] On-device brain..."
+say "[5/8] On-device brain..."
 local_model="$(env_value VESPER_LOCAL_MODEL)"
 mem_gb="$(awk '/MemTotal/ {printf "%.1f", $2 / 1048576}' /proc/meminfo)"
 if [ -n "$local_model" ]; then
@@ -146,7 +147,20 @@ else
     fi
 fi
 
-say "[6/7] Network and service..."
+say "[6/8] Voice..."
+if [ "$(env_value VESPER_VOICE)" = on ]; then
+    say "      on (V to talk$([ "$(env_value VESPER_WAKE_WORD)" = on ] && echo ', or say its name')). To change it: bash $VDIR/voice.sh"
+elif [ -f "$VDIR/voice.sh" ]; then
+    say "      With a USB microphone and a speaker you can talk to VESPER on the deck: press V, or say"
+    say "      \"Hey Vesper\". It all runs here; no audio leaves the deck. About 200 MB to download."
+    if ask "      Set up voice now? [y/N]" n; then
+        (cd "$VDIR" && bash voice.sh) || say "      voice setup didn't finish; re-run: bash $VDIR/voice.sh"
+    else
+        say "      skipped (run bash $VDIR/voice.sh any time)"
+    fi
+fi
+
+say "[7/8] Network and service..."
 host_now="$(env_value VESPER_HOST)"
 default=n
 [ "$FIRST_INSTALL" = 0 ] && [ "$host_now" = "0.0.0.0" ] && default=y
@@ -206,7 +220,7 @@ if { [ "$LOGGED_IN" = 1 ] || [ -n "$(env_value VESPER_LOCAL_MODEL)" ]; } &&
 fi
 
 # -- 6 ----------------------------------------------------------------------------
-say "[7/7] CYBERDECK page..."
+say "[8/8] CYBERDECK page..."
 touch "$CONF"
 sed -i '/^CYBERDECK_VESPER=/d' "$CONF"
 echo "CYBERDECK_VESPER=$VDIR" >> "$CONF"
