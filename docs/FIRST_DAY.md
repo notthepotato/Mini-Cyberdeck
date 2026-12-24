@@ -79,4 +79,8 @@ These could only be guessed at without the hardware:
 - **Memory**, with the local model and voice both on. `cyberdeck --check` shows what's free and how fast the model answers.
 - **The fan reading**, if it looks impossibly high: start with `cyberdeck --debounce 100`.
 
+## 7. Make a backup
+
+Once it's set up the way you like, run `bash ~/Vesper/backup.sh` and copy the file it makes off the deck. It holds VESPER's notes, reminders, lists, calendar and settings, passwords included, and puts them back on a new SD card.
+
 If something breaks, copy the output of `cyberdeck --check` and `journalctl -u vesper -n 50` before restarting anything.
