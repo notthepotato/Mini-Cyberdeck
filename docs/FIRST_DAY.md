@@ -10,6 +10,12 @@ On the deck, press **Q** to leave CYBERDECK, then:
 bash ~/Mini-Cyberdeck/install.sh --update
 ```
 
+If it says there's no such file, your copy is somewhere else or older than the installer. This downloads it first, then does the same:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/notthepotato/Mini-Cyberdeck/master/install.sh | bash -s -- --update
+```
+
 This updates the app, and VESPER if it's installed. If the VESPER part fails, it goes back to the version that worked; just run it again. No VESPER yet? `bash ~/Mini-Cyberdeck/install.sh --only vesper` sets it up.
 
 ## 2. Let the deck test itself
@@ -20,12 +26,14 @@ Plug in the T-Beam first, and leave CYBERDECK closed so the fan and the T-Beam a
 cyberdeck --check
 ```
 
+If it says "command not found", log out and back in once, or run `bash ~/Documents/UI/launch-cyberdeck.sh --check`.
+
 It tries the power, fan, network, T-Beam, VESPER, the local model, printers and voice, and prints what to do about anything that's wrong:
 
 ```
 Mesh radio
-   OK   T-Beam         TB1, firmware 2.8.3.mb1, 2 other node(s) known
-   OK   MeshBoost      version 1.3.0, battery 87%
+   OK   T-Beam         TB1, firmware 2.8.4, 2 other node(s) known
+   OK   MeshBoost      version 1.7.0, battery 87%
 
 VESPER
    OK   VESPER         running, auto mode
@@ -66,7 +74,7 @@ It downloads about 200 MB, says something, and repeats back what it hears. After
 | "any new mesh messages?" | it reads them out |
 | "tell everyone on the mesh testing" | it reads it back and sends only after your "yes" |
 
-With MeshBoost 1.3 on the T-Beam, the MESH page (**9**) also lists who each held message is for. `bash ~/Mini-Cyberdeck/UI/install-mesh.sh --flash` updates the T-Beam.
+With MeshBoost 1.3 or newer on the T-Beam, the MESH page (**9**) also lists who each held message is for. `bash ~/Mini-Cyberdeck/UI/install-mesh.sh --flash` puts the newest one on it. **Before you say yes to a "full install", save your channels' link from the Meshtastic app:** it erases the T-Beam's channels, settings and keys. Never turn the T-Beam on without its antenna.
 
 ![The MESH page with a held message](11_mesh_outbox.png)
 
@@ -81,7 +89,7 @@ These could only be guessed at without the hardware:
 
 ## 7. Your PC, if you want VESPER to work it
 
-Run `bash ~/Vesper/pc.sh` on the deck, open [VesperPC.exe](https://github.com/notthepotato/Vesper/releases/latest/download/VesperPC.exe) on your PC, and paste the code into it. Then try "how's my PC doing?", "open Discord" and "lock my PC". Commands stay off until you tick **Allow commands** in the app, and VESPER shows you each one first. [What it can do and what keeps it safe](https://github.com/notthepotato/Vesper#your-pc)
+Run `bash ~/Vesper/pc.sh` on the deck (if it asks to let other devices on your network connect, say yes, or the PC can't reach it), open [VesperPC.exe](https://github.com/notthepotato/Vesper/releases/latest/download/VesperPC.exe) on your PC, paste the code into it and press **Pair**. Then try "how's my PC doing?", "open Discord" and "lock my PC". Commands stay off until you tick **Allow commands** in the app, and VESPER shows you each one first. [What it can do and what keeps it safe](https://github.com/notthepotato/Vesper#your-pc)
 
 ## 8. Make a backup
 
