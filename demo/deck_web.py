@@ -535,7 +535,7 @@ def fake_claude():
         def __getattr__(self, name):
             return None
 
-    for name in ("AssistantMessage", "ClaudeAgentOptions", "ResultMessage", "TextBlock", "SdkMcpTool"):
+    for name in ("AssistantMessage", "ClaudeAgentOptions", "ResultMessage", "TextBlock", "ToolUseBlock", "SdkMcpTool"):
         setattr(sdk, name, type(name, (Record,), {}))
     sdk.ClaudeSDKError = type("ClaudeSDKError", (Exception,), {})
     sdk.create_sdk_mcp_server = lambda *a, **k: None
