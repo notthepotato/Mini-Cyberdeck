@@ -32,7 +32,7 @@ Printables: <https://www.printables.com/model/1882946-mini-cyber-deck>
 
 | VESPER (AI assistant) | |
 |---|---|
-| ![VESPER](docs/09_vesper.png) | |
+| ![VESPER](docs/10_vesper_today.png) | |
 
 ## Pictures 
 
@@ -151,6 +151,10 @@ Other ways to run it:
     python3 cyberdeck.py --sim        # fake fan signal, to preview without hardware
     python3 cyberdeck.py --no-boot    # skip the startup animation and title screen
     python3 cyberdeck.py --help       # all options
+
+To test the hardware (power, fan, network, T-Beam, VESPER, voice) and see what
+needs fixing, quit CYBERDECK and run `cyberdeck --check`. Coming back to a deck
+that's been off for a while? Start with [First day back](docs/FIRST_DAY.md).
 
 Startup has two stops, and each waits for you to press **Enter**:
 

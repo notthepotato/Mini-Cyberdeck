@@ -80,7 +80,7 @@ for p in $PICKS; do
     esac
 done
 
-APP_FILES="cyberdeck.py meshlink.py vesperlink.py launch-cyberdeck.sh install-autostart.sh \
+APP_FILES="cyberdeck.py meshlink.py vesperlink.py selfcheck.py launch-cyberdeck.sh install-autostart.sh \
 uninstall-autostart.sh install-mesh.sh install-vesper.sh"
 TOOLS_PKGS="nmap arp-scan fping iw network-manager bluez netcat-openbsd socat curl minicom screen git"
 KIT_PKGS="masscan tcpdump tshark aircrack-ng nikto gobuster sqlmap hydra john hashcat flashrom openocd"
@@ -357,7 +357,8 @@ after_update() {
     show "Update done" "Updated: ${did[*]:-nothing (nothing installed yet)}.
 
 To flash newer MeshBoost firmware onto the T-Beam, run the MESH add-on again from the menu.
-Restart CYBERDECK (Q, then 'cyberdeck') to use the new version."
+Restart CYBERDECK (Q, then 'cyberdeck') to use the new version.
+To test every part of the deck: cyberdeck --check"
 }
 
 do_uninstall() {

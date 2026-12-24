@@ -34,6 +34,12 @@ MARGIN="${CYBERDECK_MARGIN:-2}"
 
 APP="$DIR/cyberdeck.py"
 
+# The self-test is plain text: it needs no kiosk, and has to stay on screen.
+if [ "${1:-}" = "--check" ]; then
+    shift
+    exec python3 "$DIR/selfcheck.py" "$@"
+fi
+
 # Already inside a desktop session or an SSH login: use this terminal, no margin.
 if [ -n "${WAYLAND_DISPLAY:-}${DISPLAY:-}${SSH_CONNECTION:-}" ]; then
     cd "$DIR" || exit 1
