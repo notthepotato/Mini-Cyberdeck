@@ -75,6 +75,7 @@ fi
 # -- 2 ----------------------------------------------------------------------------
 say "[2/8] Getting VESPER..."
 FIRST_INSTALL=1
+before="$(git -C "$VDIR" rev-parse HEAD 2>/dev/null || true)"
 [ -f "$VDIR/.env" ] && FIRST_INSTALL=0
 if [ -d "$VDIR/.git" ]; then
     if git -C "$VDIR" pull --ff-only -q; then
@@ -100,6 +101,7 @@ say "      this takes a few minutes the first time; it may ask for your sudo pas
 if ! (cd "$VDIR" && bash install.sh >/tmp/vesper-install.log 2>&1); then
     say "      VESPER's installer failed. Last lines of /tmp/vesper-install.log:"
     tail -n 8 /tmp/vesper-install.log | sed 's/^/        /'
+    [ -n "$before" ] && git -C "$VDIR" reset -q --keep "$before" && say "      Went back to the version that was working."
     exit 1
 fi
 say "      done ($(grep -m1 'Claude Code CLI' /tmp/vesper-install.log | sed 's/^ *//'))"

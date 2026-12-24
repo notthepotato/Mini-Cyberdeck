@@ -158,7 +158,7 @@ apt_install() {   # installs the packages that exist in this OS's repos and aren
     fi
     local avail=()
     for p in "${want[@]}"; do
-        if apt-cache policy "$p" 2>/dev/null | grep -q "Candidate: [^(]"; then avail+=("$p"); else missing+=("$p"); fi
+        if grep -q "Candidate: [^(]" <<<"$(apt-cache policy "$p" 2>/dev/null)"; then avail+=("$p"); else missing+=("$p"); fi
     done
     [ ${#missing[@]} -gt 0 ] && say "      not available on this OS, skipped: ${missing[*]}"
     [ ${#avail[@]} -eq 0 ] && return 0
@@ -340,12 +340,18 @@ after_update() {
     fi
     if [ -d "$VDIR/.git" ]; then
         header "VESPER"
-        if git -C "$VDIR" pull --ff-only -q && (cd "$VDIR" && bash install.sh >/tmp/vesper-update.log 2>&1); then
+        local before
+        before="$(git -C "$VDIR" rev-parse HEAD)"
+        if ! git -C "$VDIR" pull --ff-only -q 2>/dev/null; then
+            say "      couldn't download the update (no internet, or you changed files in $VDIR); VESPER stays as it is"
+        elif (cd "$VDIR" && bash install.sh >/tmp/vesper-update.log 2>&1); then
             say "      updated to $(git -C "$VDIR" log -1 --format='%h %s')"
             if systemctl is-active --quiet vesper 2>/dev/null; then sudo systemctl restart vesper && say "      service restarted"; fi
             did+=("VESPER")
         else
-            say "      VESPER update didn't finish; see /tmp/vesper-update.log"
+            # new code without its packages might not start after a reboot, so go back (--keep: never over your own edits)
+            git -C "$VDIR" reset -q --keep "$before" && say "      went back to the version that was working"
+            say "      VESPER update didn't finish; run the update again. Details: /tmp/vesper-update.log"
         fi
     fi
     show "Update done" "Updated: ${did[*]:-nothing (nothing installed yet)}.
