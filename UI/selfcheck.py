@@ -255,6 +255,12 @@ def check_vesper(r, target):
                   + (", paused" if pc.get("paused") else ""))
         else:
             r.add("off", "Your PC", "paired, but it's off, asleep or VESPER PC isn't running")
+    room = st.get("room")
+    if room:
+        if room.get("online"):
+            r.add("ok", "Room sensor", "someone's there" if room.get("present") else "nobody there")
+        else:
+            r.add("fix", "Room sensor", room.get("error") or "no answer yet", "bash ~/Vesper/room.sh")
     for name, why in ((st.get("calendar") or {}).get("linked") or {}).items():
         r.add("ok" if why == "ok" else "look", "Calendar", f"{name}: {'linked' if why == 'ok' else why}")
     check_voice(r, st, v)

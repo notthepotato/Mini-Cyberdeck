@@ -91,7 +91,11 @@ These could only be guessed at without the hardware:
 
 Run `bash ~/Vesper/pc.sh` on the deck (if it asks to let other devices on your network connect, say yes, or the PC can't reach it), open [VesperPC.exe](https://github.com/notthepotato/Vesper/releases/latest/download/VesperPC.exe) on your PC, paste the code into it and press **Pair**. Then try "how's my PC doing?", "open Discord" and "lock my PC". Commands stay off until you tick **Allow commands** in the app, and VESPER shows you each one first. [What it can do and what keeps it safe](https://github.com/notthepotato/Vesper#your-pc)
 
-## 8. Make a backup
+## 8. The room sensor, if your Human Detector is on your Wi-Fi
+
+Update the detector, put it on your home Wi-Fi, then run `bash ~/Vesper/room.sh` on the deck. Ask "is anyone in my room?", and VESPER repeats alerts you missed when you come back. [How it works](https://github.com/notthepotato/Vesper#room-sensor)
+
+## 9. Make a backup
 
 Once it's set up the way you like, run `bash ~/Vesper/backup.sh` and copy the file it makes off the deck. It holds VESPER's notes, reminders, lists, calendar and settings, passwords included, and puts them back on a new SD card.
 
