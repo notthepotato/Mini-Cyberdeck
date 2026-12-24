@@ -32,6 +32,7 @@ import argparse
 import collections
 import curses
 import datetime
+import ipaddress
 import locale
 import math
 import os
@@ -828,7 +829,7 @@ class EventLog:
         self.items = collections.deque(maxlen=400)
 
     def add(self, msg, level="info"):
-        self.items.append((time.strftime("%H:%M:%S"), level, msg))
+        self.items.append((time.strftime("%H:%M:%S"), level, clean_line(str(msg).replace("\n", " "))))
 
 
 class NetDiag:
@@ -898,7 +899,7 @@ class Console:
 
     def __init__(self):
         self.lines = collections.deque(maxlen=2000)
-        self.cwd = os.path.expanduser("~")
+        self.cwd = self.prev_cwd = os.path.expanduser("~")
         self.proc = None
         self.running = False
         self._killing = False
@@ -923,12 +924,15 @@ class Console:
             return
         self.scroll = 0
         self.lines.append((f"{self.short_cwd()} $ {cmd}", "cmd"))
-        m = re.match(r"^cd(?:\s+(.*))?$", cmd.strip())
+        # a plain cd is ours, so it sticks; "cd build && make" is the shell's
+        m = re.match(r"^cd(?:\s+([^;&|<>$`]*))?$", cmd.strip())
         if m:
             target = os.path.expanduser((m.group(1) or "~").strip().strip("'\""))
+            if target == "-":
+                target = self.prev_cwd
             path = os.path.normpath(os.path.join(self.cwd, target))
             if os.path.isdir(path):
-                self.cwd = path
+                self.prev_cwd, self.cwd = self.cwd, path
             else:
                 self.lines.append((f"cd: no such directory: {target}", "err"))
             return
@@ -965,25 +969,28 @@ class Console:
         """Actually stop the running command: signal its whole process group,
         escalating SIGINT -> SIGTERM -> SIGKILL until it's really gone."""
         p = self.proc
-        if not (p and p.poll() is None) or self._killing:
+        # not p.poll(): in "sleep 999 &" the shell is gone but its child still holds the console
+        if not (p and self.running) or self._killing:
             return
         self._killing = True
         self.lines.append((f"[{reason} — stopping…]", "err"))
 
         def reap():
-            try:
-                pgid = os.getpgid(p.pid)
-            except OSError:
-                return
             for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGKILL):
                 try:
-                    os.killpg(pgid, sig)
-                except OSError:
+                    os.killpg(p.pid, sig)       # start_new_session: the group's id is the shell's pid
+                except ProcessLookupError:
                     return                      # group already gone
+                except OSError as e:
+                    self.lines.append((f"[can't stop it: {e.strerror}]", "err"))    # e.g. it runs as root
+                    self._killing = False
+                    return
                 for _ in range(8):              # give it ~0.8s to die per signal
-                    if p.poll() is not None:
+                    if self.proc is not p:
                         return
                     time.sleep(0.1)
+            self.lines.append(("[still running: part of it may need sudo to stop]", "err"))
+            self._killing = False
 
         threading.Thread(target=reap, daemon=True).start()
 
@@ -1173,6 +1180,12 @@ def own_subnets():
     return nets
 
 
+def primary_first(nets):
+    """The real network before Docker bridges, VMs and tunnels, so a scan looks at the LAN."""
+    virtual = ("docker", "br-", "veth", "virbr", "lxc", "tun", "tap", "wg", "zt")
+    return sorted(nets, key=lambda n: n[0].startswith(virtual))
+
+
 def slash24(ip):
     return ip.split("/")[0].rsplit(".", 1)[0] + ".0/24"
 
@@ -1204,7 +1217,7 @@ class Recon:
 
     def _run(self):
         try:
-            priv = [(i, c) for i, c in own_subnets() if is_private_net(c)]
+            priv = [(i, c) for i, c in primary_first(own_subnets()) if is_private_net(c)]
             if not priv:
                 self.error = "no private IPv4 subnet on this device"
                 return
@@ -1231,11 +1244,15 @@ class Recon:
         if shutil.which("nmap"):
             self.method = "nmap -sn"
             self.phase = "ping sweep (nmap)"
-            return self._parse_nmap_hosts(run_cmd(["nmap", "-sn", "-n", cidr], timeout=120) or "")
+            out = run_cmd(["nmap", "-sn", "-n", cidr], timeout=120)
+            if out is not None:
+                return self._parse_nmap_hosts(out)
         if shutil.which("arp-scan"):
             self.method = "arp-scan"
             self.phase = "arp sweep (arp-scan)"
-            return self._parse_arpscan(run_cmd(["arp-scan", "--numeric", "--retry=1", cidr], timeout=90) or "")
+            out = run_cmd(["arp-scan", "--numeric", "--retry=1", cidr], timeout=90)
+            if out is not None:                 # it needs root, so this often fails
+                return self._parse_arpscan(out)
         self.method = "ping sweep (builtin)"
         self.phase = "ping sweep"
         return self._ping_sweep(cidr)
@@ -1271,19 +1288,17 @@ class Recon:
         return hosts
 
     def _ping_sweep(self, cidr):
-        base = cidr.split("/")[0].rsplit(".", 1)[0]
+        if not shutil.which("ping"):
+            raise RuntimeError("ping isn't installed (sudo apt install iputils-ping)")
         found, lock, batch = [], threading.Lock(), []
 
-        def ping(n):
-            ip = f"{base}.{n}"
-            r = subprocess.run(["ping", "-c", "1", "-W", "1", ip],
-                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            if r.returncode == 0:
+        def ping(ip):
+            if run_cmd(["ping", "-c", "1", "-W", "1", ip]) is not None:
                 with lock:
                     found.append(ip)
 
-        for n in range(1, 255):
-            t = threading.Thread(target=ping, args=(n,), daemon=True)
+        for ip in ipaddress.ip_network(cidr, strict=False).hosts():
+            t = threading.Thread(target=ping, args=(str(ip),), daemon=True)
             t.start()
             batch.append(t)
             if len(batch) >= 64:
@@ -1494,11 +1509,10 @@ class Kit:
         self._cancel = True
         p = self._proc
         if p and p.poll() is None:
-            try:
-                os.killpg(os.getpgid(p.pid), signal.SIGTERM)
-            except OSError:
-                pass
-            self._ilog("cancelling…", "err")
+            # sudo runs as root, so signalling it takes sudo too. SIGINT, because apt holds it off
+            # while dpkg is unpacking: a half-installed package is worse than a slow cancel.
+            run_cmd(["sudo", "-n", "kill", "-INT", str(p.pid)], timeout=5)
+            self._ilog("cancelling (apt finishes the package it's on first)…", "err")
 
     def _ilog(self, text, kind="out"):
         self.install_log.append((clean_line(text), kind))
@@ -1523,7 +1537,7 @@ class Kit:
         finally:
             watchdog.cancel()
             self._proc = None
-        if self._cancel:
+        if self._cancel and rc != 0:
             self._ilog(f"[{label} cancelled]", "err")
             return False
         if rc != 0:
@@ -1769,31 +1783,50 @@ class SerialLink:
             self._flush_partial()
         payload = (text + self.eol).encode("utf-8", "replace")
         try:
-            os.write(self.fd, payload)
-            self.tx_bytes += len(payload)
+            left, give_up = payload, time.monotonic() + 1.0
+            while left:                         # a slow port may take a long line in pieces
+                if not select.select([], [self.fd], [], 0.2)[1]:
+                    if time.monotonic() > give_up:
+                        self._sys(f"the device isn't taking data: {len(left)} of {len(payload)} bytes not sent")
+                        return
+                    continue
+                n = os.write(self.fd, left)
+                left = left[n:]
+                self.tx_bytes += n
             self.lines.append(("» " + text if text else "» ⏎", "tx"))
             self.scroll = 0
-        except OSError as e:
+        except (OSError, ValueError) as e:
             self._sys(f"write failed: {e}")
             self.disconnect()
 
     def _read_loop(self):
+        fd, empty = self.fd, 0
         while not self._stop.is_set():
             try:
-                r, _, _ = select.select([self.fd], [], [], 0.2)
+                if not select.select([fd], [], [], 0.2)[0]:
+                    empty = 0
+                    continue
+                data = os.read(fd, 4096)
+            except BlockingIOError:
+                continue
             except (OSError, ValueError):
                 break
-            if not r:
-                continue
-            try:
-                data = os.read(self.fd, 4096)
-            except OSError:
-                break
             if not data:
+                # "readable" with nothing to read, over and over, is an unplugged device
+                empty += 1
+                if empty > 5:
+                    break
+                self._stop.wait(0.02)
                 continue
+            empty = 0
             with self._lock:
                 self.rx_bytes += len(data)
                 self._ingest(data)
+        if not self._stop.is_set():             # not our doing: the device went away
+            self.connected = False
+            self.error = f"{self.port}: disconnected (unplugged?)"
+            self._sys(f"── {self.error} · press O to reopen ──")
+            self.log.add(f"serial: {self.error}", "warn")
 
     def _ingest(self, data):
         if self.hexmode:
@@ -2277,7 +2310,7 @@ class App:
         if self.mesh and self.mesh.connected:
             on_mesh = PAGES[self.page] == "MESH"
             self.mesh.poll(3.0 if on_mesh else 15.0)
-            if on_mesh:
+            if on_mesh and not self.saver:
                 self.mesh.unread = 0
         V = self.vesper
         if V and V.configured:
@@ -2286,7 +2319,7 @@ class App:
                 V.poll_now()                       # fresh status as soon as the page opens
             self._was_on_vesper = on_vesper
             V.poll(0.4 if V.talking else 3.0 if on_vesper else 10.0)     # 10 s off the page, so reminders still pop up on time
-            if on_vesper:
+            if on_vesper and not self.saver:
                 V.unread = 0
             if self.mesh:
                 looking = PAGES[self.page] == "MESH" and not self.saver
@@ -2297,8 +2330,11 @@ class App:
         if self.timer.check():
             self.alarm, self.alarm_msg = True, None
             self.log.add("countdown timer complete", "warn")
-        if self.alarm and self.frame % 10 == 0:
-            curses.beep()
+        if self.alarm:
+            self.saver = False                 # an alarm has to be seen
+            self.last_input = now
+            if self.frame % 10 == 0:
+                curses.beep()
         if self.args.saver > 0 and not self.saver and now - self.last_input > self.args.saver * 60:
             self.saver = True
         self.rotor += min(self.tach.rpm, 6000.0) / 6000.0 * 0.9
@@ -2327,9 +2363,9 @@ class App:
 
     # ---- input --------------------------------------------------------------
     def handle_key(self, k):
-        self.last_input = time.monotonic()
         if k == curses.KEY_RESIZE:
             return
+        self.last_input = time.monotonic()
         if self.saver:
             self.saver = False
             return
@@ -2697,6 +2733,7 @@ class App:
             _, mx, my, _, bstate = curses.getmouse()
         except curses.error:
             return
+        my, mx = my - self.P.oy, mx - self.P.ox          # --margin moves everything
         if self.overlay:
             self.overlay = None
             return
@@ -2730,7 +2767,7 @@ class App:
                 if x0 <= mx < x1:
                     self.pentest_mode = i
             return
-        if my == 0:
+        if my in (0, 1):                       # the tabs and the line under them: easier to hit with a finger
             for x0, x1, i in self.tab_hits:
                 if x0 <= mx < x1:
                     self.page = i
@@ -2742,7 +2779,7 @@ class App:
         self.log.add(f"power: {action} requested", "warn")
         self._power_err = ""
         attempts = [
-            ["systemctl", action],              # polkit lets the local session do this
+            ["systemctl", "--no-ask-password", action],   # polkit lets the local session do this
             ["sudo", "-n", "systemctl", action],
             ["sudo", "-n", action],             # /sbin/reboot | /sbin/poweroff
         ]
@@ -4686,6 +4723,9 @@ def main(stdscr, args):
             curses.mouseinterval(0)
         except curses.error:
             pass
+    # Raspberry Pi OS leaves these out of a normal user's PATH, so iw, arp-scan and flashrom looked missing
+    path = os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin").split(":")
+    os.environ["PATH"] = ":".join(path + [d for d in ("/usr/local/sbin", "/usr/sbin", "/sbin") if d not in path])
     app = App(stdscr, args)
     if not args.no_boot and not boot_sequence(app):
         app.tach.close()          # quit from the title screen
