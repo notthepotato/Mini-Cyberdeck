@@ -285,6 +285,10 @@ def fmt_dur(sec):
     return f"{h:02d}:{m:02d}:{s:02d}"
 
 
+def fmt_held(minutes):
+    return f"{minutes // 60}h{minutes % 60:02d}m" if minutes >= 60 else f"{minutes}m"
+
+
 def clip(text, width):
     text = str(text)
     if width <= 0:
@@ -3816,7 +3820,7 @@ class App:
         mbv = M.meshboost_view()
         if w >= 84:
             lw = max(36, min(50, w * 2 // 5))
-            self.vstack(y0, 0, lw, h, [(4, 11 if mbv else 6, 0, False, self._mesh_boost),
+            self.vstack(y0, 0, lw, h, [(4, 11 + min(3, len(M.outbox)) if mbv else 6, 0, False, self._mesh_boost),
                                        (4, 7 if mbv and mbv["clients"] is not None else 6, 1, False, self._mesh_radio),
                                        (3, 30, 2, True, self._mesh_nodes)])
             self._mesh_chat(y0, lw, h, w - lw)
@@ -3946,6 +3950,9 @@ class App:
                      (C["warn"] | BOLD) if v["saver_level"] else (C["txt"] if v["saver_on"] else C["dim"])))
         ob = f"{'ON ' if v['outbox_on'] else 'OFF'} · {v['outbox_waiting']} waiting" + ("  [C] clear" if v["outbox_waiting"] else "")
         rows.append(("txt", "[X]OUTB", ob, (C["acc"] | BOLD) if v["outbox_waiting"] else C["txt"] if v["outbox_on"] else C["dim"]))
+        for num, mins, tries, state in M.outbox[:max(0, h - 11)]:       # MeshBoost 1.3+, when there's room
+            rows.append(("txt", "  DM", f"{M.name(num)} · {fmt_held(mins)} · {meshlink.OUTBOX_STATES.get(state, '?')}"
+                         + (f" · try {tries + 1}" if tries else ""), C["acc"]))
         rows.append(("txt", "[J]HOPS", "stretch ON" if v["hops_on"] else "stretch OFF", C["txt"] if v["hops_on"] else C["dim"]))
         yy = y + 1
         for row in rows:

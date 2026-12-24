@@ -81,8 +81,8 @@ class Deck:
 
 
 class Pages(unittest.TestCase):
-    def visit_all(self, cols, rows):
-        node = FakeNode()
+    def visit_all(self, cols, rows, version="1.1.0"):
+        node = FakeNode(version=version)
         deck = Deck(cols, rows, ["--mesh", node.path])
         try:
             deck.pump(1.5)
@@ -97,6 +97,12 @@ class Pages(unittest.TestCase):
             return deck, text
         finally:
             node.stop = True
+
+    def test_held_messages_are_listed(self):
+        deck, text = self.visit_all(132, 40, "1.3.0")
+        deck.close()
+        self.assertIn("FAR · 1h12m · relayed · try 2", text)
+        self.assertIn("87% 3.98V", text)                          # the list didn't replace the status
 
     def test_small_screen(self):
         deck, _ = self.visit_all(80, 24)

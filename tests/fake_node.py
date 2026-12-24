@@ -74,6 +74,10 @@ class FakeNode:
                 cmd = p.decoded.payload.decode()
                 if cmd == "saver off": self.saver = False
                 if cmd == "saver on": self.saver = True
+                if cmd == "outbox list" and self.version >= "1.3":
+                    held = {"v": self.version, "ok": 1, "obl": [[FAR, 72, 1, 2]]}
+                    self.reply_packet(MY, MY, 300, json.dumps(held).encode(), p.id)
+                    return
                 self.reply_packet(MY, MY, 300, self.status(), p.id)
             elif p.decoded.portnum == portnums_pb2.TEXT_MESSAGE_APP:
                 r = mesh_pb2.Routing(); r.error_reason = mesh_pb2.Routing.MAX_RETRANSMIT if p.to == FAR else mesh_pb2.Routing.NONE

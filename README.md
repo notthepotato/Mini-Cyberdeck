@@ -338,7 +338,8 @@ only), so there's nothing to pip install.
   Meshtastic app on your phone over Bluetooth).
 * **MESHBOOST** — live link margin with its average and worst value, battery
   level and estimated time left, and the battery saver, DM outbox and hop
-  stretch switches. On stock firmware this box says so and the rest still works.
+  stretch switches. With MeshBoost 1.3+ and a tall enough screen it also lists
+  who each held DM is for, how long it has waited and where it's up to. On stock firmware this box says so and the rest still works.
 
 | Key | Does |
 |-----|------|

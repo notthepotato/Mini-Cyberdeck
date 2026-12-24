@@ -15,6 +15,7 @@ import collections
 import json
 import os
 import random
+import re
 import select
 import socket
 import struct
@@ -341,6 +342,14 @@ def find_node_port(ports):
     return None
 
 
+OUTBOX_POLL_S = 10.0
+OUTBOX_STATES = {0: "waiting for it", 1: "on the air", 2: "relayed"}
+
+
+def version_tuple(text):
+    return tuple(int(n) for n in re.findall(r"\d+", str(text or ""))[:3])
+
+
 class MeshLink:
     """One connection to a Meshtastic node. A reader thread parses frames; the UI reads the state."""
 
@@ -366,6 +375,8 @@ class MeshLink:
         self.events = collections.deque(maxlen=200)
         self.mb = None              # last MeshBoost status dict
         self.mb_time = 0.0
+        self.outbox = []            # MeshBoost 1.3+: (node, minutes held, redeliveries, state), oldest first
+        self._last_obl = -1e9
         self.mb_seen = False
         self.unread = 0
         self.rx_frames = 0
@@ -609,6 +620,15 @@ class MeshLink:
         except OSError:
             return False
 
+    def _ask_outbox(self):
+        """Who the held DMs are for. Older firmware only counts them."""
+        ob = self.mb.get("ob") or [0, 0]
+        if len(ob) < 2 or not ob[1]:
+            self.outbox = []
+        elif version_tuple(self.mb.get("v")) >= (1, 3) and time.monotonic() - self._last_obl >= OUTBOX_POLL_S:
+            self._last_obl = time.monotonic()
+            self.meshboost("outbox list")
+
     # ---- parsing ------------------------------------------------------------
     def handle_from_radio(self, data):
         self.rx_frames += 1
@@ -729,14 +749,19 @@ class MeshLink:
                 self._event(f"DM from {self.name(frm)}: {text[:60]}", "ok")
         elif port == PORT_ROUTING:
             self._routing(frm, g_u32(data, 6), decode(payload) if payload else {})
-        elif port == PORT_MESHBOOST and payload[:1] == b"{":
+        elif port == PORT_MESHBOOST and payload[:1] == b"{" and frm in (0, self.my_num):   # only our own node speaks for it
             try:
-                self.mb = json.loads(payload.decode("utf-8"))
+                reply = json.loads(payload.decode("utf-8"))
+                if "obl" in reply:                         # the outbox, not a status: it must not replace one
+                    self.outbox = [tuple(int(v) for v in e[:4]) for e in reply["obl"] if len(e) >= 4]
+                    return
+                self.mb = reply
                 self.mb_time = time.monotonic()
+                self._ask_outbox()
                 if not self.mb_seen:
                     self.mb_seen = True
                     self._event(f"MeshBoost {self.mb.get('v', '?')} firmware detected", "ok")
-            except ValueError:
+            except (ValueError, TypeError):
                 pass
 
     def _routing(self, frm, request_id, routing):

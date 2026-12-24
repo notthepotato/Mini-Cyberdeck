@@ -110,6 +110,19 @@ class EndToEnd(LinkCase):
         L.meshboost("saver off")
         self.wait(lambda: L.meshboost_view()["saver_on"] is False)
 
+    def test_outbox_list_is_not_a_status(self):
+        L, node = self.link, self.node
+        L.poll()
+        self.wait(lambda: L.meshboost_view() is not None)
+        for payload in (b'{"obl":7}', b'{"obl":[["x",1,2,3]]}', b'[1]', b'{"v":"1.3.0","ok":1,"obl":[[%d,5,0,1]]}' % PEER):
+            node.reply_packet(MY, MY, 300, payload, 1)
+        self.wait(lambda: L.outbox == [(PEER, 5, 0, 1)])
+        self.assertEqual(L.meshboost_view()["battery"], 87)
+        node.reply_packet(PEER, MY, 300, b'{"v":"9","bat":["x"]}', 1)          # someone else's idea of our status
+        node.reply_packet(MY, MY, 300, b'{"obl":[]}', 1)
+        self.wait(lambda: L.outbox == [])
+        self.assertEqual(L.meshboost_view()["battery"], 87)
+
     def test_receipts(self):
         L = self.link
         L.send_text("to peer", dest=PEER)
