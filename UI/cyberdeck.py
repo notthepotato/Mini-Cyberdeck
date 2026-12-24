@@ -2322,7 +2322,9 @@ class App:
             if on_vesper and not self._was_on_vesper:
                 V.poll_now()                       # fresh status as soon as the page opens
             self._was_on_vesper = on_vesper
-            V.poll(0.4 if V.talking else 3.0 if on_vesper else 10.0)     # 10 s off the page, so reminders still pop up on time
+            nxt = ((V.status or {}).get("alerts") or {}).get("next_reminder") or {}
+            soon = -15 < (nxt.get("due") or 0) - time.time() < 12        # about to ring: be on time for it
+            V.poll(0.4 if V.talking else 1.0 if soon else 3.0 if on_vesper else 10.0)
             if on_vesper and not self.saver:
                 V.unread = 0
             if self.mesh:
@@ -2375,6 +2377,8 @@ class App:
             return
         if self.alarm:
             self.alarm = False
+            if self.can_snooze() and isinstance(k, str) and k.lower() == "z":
+                self.vesper.ask("snooze")
             return
         if self.input_mode:
             self.handle_input(k)
@@ -4177,7 +4181,10 @@ class App:
                     when = time.strftime("%a %H:%M" if nxt["due"] - time.time() > 86400 else "%H:%M",
                                          time.localtime(nxt["due"]))
                     more = f" (+{al['reminders'] - 1})" if al.get("reminders", 0) > 1 else ""
-                    rows.append(("REMIND", f"{when} {nxt.get('text', '')}{more}", C["acc"]))
+                    left = int(nxt["due"] - time.time())
+                    if nxt.get("kind") == "timer" and 0 <= left < 86400:       # VESPER 0.7+: counts down
+                        when = f"{left // 3600}:{left // 60 % 60:02d}:{left % 60:02d}" if left >= 3600 else f"{left // 60}:{left % 60:02d}"
+                    rows.append(("TIMER" if nxt.get("kind") == "timer" else "REMIND", f"{when} {nxt.get('text', '')}{more}", C["acc"]))
                 else:
                     rows.append(("REMIND", "none", C["dim"]))
                 if al.get("push"):
@@ -4348,6 +4355,11 @@ class App:
             lines += [("", 0), ("tries systemctl, then sudo", C["dim"])]
         self.panel("POWER", lines, attr=C["crit"])
 
+    def can_snooze(self):
+        """A VESPER reminder or timer (not a printer alert), and a VESPER that knows the word (0.7+)."""
+        al = ((self.vesper.status or {}).get("alerts") or {}) if self.vesper else {}
+        return bool(self.alarm_msg and self.alarm_msg.startswith(("Reminder:", "Time's up:")) and al.get("snooze"))
+
     def draw_alarm(self):
         C = self.C
         flash = (self.frame // 3) % 2 == 0
@@ -4355,7 +4367,8 @@ class App:
         if self.alarm_msg:
             name = self.vesper.name if self.vesper else "VESPER"
             body = [(seg, a) for seg in wordwrap(self.alarm_msg, max(20, min(60, self.P.w - 12)))]
-            self.panel(name, [("", 0)] + body + [("", 0), ("press any key", C["dim"])], attr=C["acc"])
+            self.panel(name, [("", 0)] + body + [("", 0), (
+                "[Z] snooze 10 min · any other key: done" if self.can_snooze() else "press any key", C["dim"])], attr=C["acc"])
             return
         self.panel("COUNTDOWN", [
             ("", 0),

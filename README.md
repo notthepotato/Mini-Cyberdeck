@@ -402,7 +402,8 @@ the deck never freezes while it thinks.
   on-device or claude) and, for Claude, why it was sent there. Follow-ups within
   10 minutes keep context. Start a message with "ask Claude" to send it straight
   to Claude.
-* **Alerts** — reminders you set ("remind me in 20 minutes to check the print")
+* **Alerts** — timers and reminders you set ("set a 10 minute timer", "remind me in 20
+  minutes to check the print"; press **Z** when one pops up to snooze it)
   and printers finishing, failing or being cancelled show up in COMMS marked
   **!!**, go to the log, and make the deck beep until you press a key, on any
   page (VESPER 0.3+). The installer can also send them to your phone with the

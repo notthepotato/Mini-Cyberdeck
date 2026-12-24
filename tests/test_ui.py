@@ -178,6 +178,25 @@ class VesperPage(unittest.TestCase):
             deck.close()
             fake.close()
 
+    def test_timer_counts_down_and_snoozes(self):
+        from test_vesperlink import TOKEN, FakeVesper
+        fake = FakeVesper(alerts={"reminders": 1, "push": False, "push_error": None, "last_event_id": 0, "snooze": True,
+                                  "next_reminder": {"id": 1, "due": time.time() + 300, "text": "pizza", "kind": "timer"}})
+        deck = Deck(132, 40, ["--vesper", fake.url], env={"CYBERDECK_VESPER_TOKEN": TOKEN})
+        try:
+            deck.pump(1.5)
+            deck.key("0", 3.0)
+            self.assertRegex(deck.text, r"TIMER\s+4:\d\d pizza")
+            fake.add("reminder", "Time's up: pizza timer")
+            deck.pump(4.0)
+            self.assertIn("[Z] snooze 10 min", deck.text)
+            deck.key("z", 1.0)
+            self.assertNotIn("[Z] snooze", deck.text)
+            self.assertEqual(fake.asked, ["snooze"])
+        finally:
+            deck.close()
+            fake.close()
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
