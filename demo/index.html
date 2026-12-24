@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>CYBERDECK in your browser</title>
+<meta name="description" content="Try the CYBERDECK screens and the VESPER assistant in a web page. The real code, with pretend hardware.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#05080a">
+<style>
+:root{color-scheme:dark;--bg:#05080a;--line:#0e4a4a;--pri:#00ffff;--txt:#dadada;--dim:#8a9296;--mono:ui-monospace,Menlo,Consolas,"DejaVu Sans Mono",monospace}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;overflow:hidden;overscroll-behavior:none;background:var(--bg);color:var(--txt);font:15px/1.4 system-ui,sans-serif}
+#app{display:flex;flex-direction:column;height:100%;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+.note{margin:0;padding:6px 10px;font-size:13px;color:var(--dim)}
+.note a{color:var(--pri)}
+#wall{flex:1;min-height:0;display:flex;justify-content:center;align-items:flex-start;overflow:hidden}
+canvas{display:block;touch-action:none}
+.row{display:flex;gap:6px;overflow-x:auto;padding:4px 8px;scrollbar-width:none}
+.row::-webkit-scrollbar{display:none}
+button{flex:none;min-height:44px;min-width:44px;padding:0 13px;border:1px solid var(--line);border-radius:4px;background:#0a1214;color:var(--txt);font:14px var(--mono);white-space:nowrap;cursor:pointer}
+button[aria-current=page]{background:var(--pri);color:#000;border-color:var(--pri)}
+button.hot{border-color:#ff00ff;color:#ff9cff}
+button:focus-visible,input:focus-visible{outline:2px solid var(--pri);outline-offset:1px}
+form{display:flex;gap:6px;padding:4px 8px 8px}
+input{flex:1;min-width:0;min-height:44px;padding:0 12px;border:1px solid var(--line);border-radius:4px;background:#000;color:var(--txt);font:16px var(--mono)}
+#boot{margin:auto;padding:24px;max-width:34em;text-align:center}
+#boot h1{margin:0 0 8px;font:700 24px var(--mono);color:var(--pri);letter-spacing:.12em}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+[hidden]{display:none!important}
+@media (min-width:900px){#pages,#chips,form{align-self:center;width:min(100%,1080px)}}
+</style>
+</head>
+<body>
+<div id="app">
+  <p class="note">The real CYBERDECK and VESPER code, with pretend hardware. Readings, messages and weather are made up. <a href="https://github.com/notthepotato/Mini-Cyberdeck">Source</a></p>
+  <div id="wall">
+    <div id="boot"><h1>CYBERDECK</h1><p id="stage" role="status">Starting up. The first visit downloads a few megabytes.</p></div>
+    <canvas id="screen" hidden role="img" aria-label="The deck's screen"></canvas>
+  </div>
+  <div id="ui" hidden>
+    <div class="row" id="pages" role="group" aria-label="Pages"></div>
+    <div class="row" id="chips" role="group" aria-label="Things to try"></div>
+    <form id="ask" autocomplete="off"><input id="text" aria-label="Type to VESPER" enterkeyhint="send" autocapitalize="sentences"><button>Send</button></form>
+  </div>
+  <div class="sr" aria-live="polite" id="live"></div>
+</div>
+<script src="py/pyodide.js"></script>
+<script>
+"use strict";
+const $ = id => document.getElementById(id), cv = $("screen"), g = cv.getContext("2d", {alpha: false});
+let demo, look, cols = 80, rows = 30, cw = 9, ch = 18, dpr = 1, screen = [], last = {}, chipsFor = "";
+
+// ---- colours: the terminal's 256
+const BASE = ["#000", "#cd3131", "#0dbc79", "#e5e510", "#2472c8", "#bc3fbc", "#11a8cd", "#e5e5e5", "#666", "#f14c4c", "#23d18b", "#f5f543", "#3b8eea", "#d670d6", "#29b8db", "#fff"];
+function colour(n) {
+  if (n < 16) return BASE[n];
+  if (n > 231) { const v = 8 + (n - 232) * 10; return `rgb(${v},${v},${v})`; }
+  n -= 16;
+  return "rgb(" + [n / 36 | 0, (n / 6 | 0) % 6, n % 6].map(v => v ? 55 + v * 40 : 0) + ")";
+}
+const styles = {};
+function style(attr) {
+  if (styles[attr]) return styles[attr];
+  let [fg, bg] = (look.pairs[attr & 0xffff] || [253, 0]).map(colour);
+  if (attr & look.reverse) [fg, bg] = [bg, fg];
+  return styles[attr] = {fg, bg, bold: !!(attr & look.bold)};
+}
+
+// ---- drawing. Lines and blocks are drawn as shapes, so they join up whatever font the phone has.
+const LINES = {"━": "lrh", "┃": "udh", "┏": "rdh", "┓": "ldh", "┗": "ruh", "┛": "luh", "┣": "udrh", "┫": "udlh", "─": "lr", "│": "ud",
+  "┌": "rd", "┐": "ld", "└": "ru", "┘": "lu", "├": "udr", "┤": "udl", "┬": "lrd", "┴": "lru", "┼": "lrud"};
+function glyph(c, x, y) {
+  const n = c.charCodeAt(0), arms = LINES[c];
+  if (arms) {
+    const t = Math.max(1, Math.round((arms.endsWith("h") ? .2 : .1) * cw)), mx = Math.round(x + (cw - t) / 2), my = Math.round(y + (ch - t) / 2);
+    if (arms.includes("l")) g.fillRect(x, my, mx - x + t, t);
+    if (arms.includes("r")) g.fillRect(mx, my, x + cw - mx, t);
+    if (arms.includes("u")) g.fillRect(mx, y, t, my - y + t);
+    if (arms.includes("d")) g.fillRect(mx, my, t, y + ch - my);
+  } else if (n >= 0x2581 && n <= 0x2588) { const h = Math.round(ch * (n - 0x2580) / 8); g.fillRect(x, y + ch - h, cw, h); }
+  else if (n >= 0x2589 && n <= 0x258f) g.fillRect(x, y, Math.max(1, Math.round(cw * (0x2590 - n) / 8)), ch);
+  else if (c === "▀") g.fillRect(x, y, cw, Math.round(ch / 2));
+  else if (n >= 0x2591 && n <= 0x2593) { g.globalAlpha = (n - 0x2590) * .25; g.fillRect(x, y, cw, ch); g.globalAlpha = 1; }
+  else g.fillText(c, x + cw / 2, y + ch * .53);
+}
+function paint(y) {
+  const top = y * ch;
+  let x = 0;
+  for (const [text, attr] of screen[y] || []) {
+    const s = style(attr), chars = [...text];
+    g.fillStyle = s.bg;
+    g.fillRect(x * cw, top, chars.length * cw, ch);
+    g.fillStyle = s.fg;
+    g.font = (s.bold ? "700 " : "") + fontSize + "px " + FONT;
+    chars.forEach((c, i) => { if (c !== " ") glyph(c, (x + i) * cw, top); });
+    x += chars.length;
+  }
+}
+const FONT = 'ui-monospace,Menlo,Consolas,"DejaVu Sans Mono",monospace';
+let fontSize = 14;
+function fit() {
+  const w = $("wall").clientWidth, h = $("wall").clientHeight;
+  dpr = Math.min(3, devicePixelRatio || 1);
+  // about 48 columns on a phone, up to 120 on a desktop
+  const want = w < 700 ? 48 : Math.min(120, Math.floor(w / 9));
+  cw = Math.floor(w * dpr / want);
+  if (w >= 700) cw = Math.min(cw, Math.round(11 * dpr));
+  ch = cw * 2;
+  cols = Math.min(want, Math.floor(w * dpr / cw));
+  rows = Math.max(12, Math.min(45, Math.floor(h * dpr / ch)));
+  cv.width = cols * cw; cv.height = rows * ch;
+  cv.style.width = cols * cw / dpr + "px"; cv.style.height = rows * ch / dpr + "px";
+  g.font = "100px " + FONT;
+  fontSize = Math.min(ch * .82, cw / g.measureText("M").width * 100);
+  g.textAlign = "center"; g.textBaseline = "middle";
+  screen = [];
+}
+function refit() {
+  document.body.style.height = (window.visualViewport ? visualViewport.height : innerHeight) + "px";
+  if (!demo) return;
+  fit();
+  demo.resize(cols, rows);
+}
+
+// ---- buttons
+const key = (label, k, hot) => ({label, hot, go: () => demo.key(k)}), say = t => ({label: t, go: () => demo.say(t)});
+const TRY = {
+  DASH: [key("Matrix rain", "m"), key("Help", "?"), key("Power menu", "p")],
+  FAN: [key("Reset stats", "r")],
+  NET: [key("Run diagnostics", "d")],
+  PROC: [key("Sort by CPU / memory", "s")],
+  TOOLS: [key("Stopwatch", " "), key("Lap", "l"), key("Zero", "z"), key("Countdown", "t"), key("+1 min", "+"), key("New key", "g")],
+  TERM: [say("ls"), say("uptime"), say("vcgencmd measure_temp"), say("cat projects/readme.txt"), key("Clear", "c")],
+  PTEST: [key("Scan", "s"), key("Scan + ports", "f"), key("Next section", "]")],
+  SERIAL: [key("Next port", "]"), key("Open", "o"), key("Close", "d"), say("help"), say("led on"), key("Hex view", "x")],
+  MESH: [say("Anyone out there?"), key("Next node", "ArrowDown"), key("DM / everyone", "t"), key("Battery saver", "s"), key("Outbox", "x"), key("Hop stretch", "j")],
+  VESPER: ["Good morning", "Set a timer for 15 seconds", "Any new mesh messages?", "Tell Dave on the mesh I'm on my way", "Yes", "What's printing?",
+    "Pause the print", "Add dentist to my calendar Friday at 3", "What do I have this week?", "Remind me in 20 minutes to check the oven", "How's the deck doing?"].map(say),
+};
+const HINT = {TERM: "Type a command", MESH: "Message to send", SERIAL: "Line to send"};
+function chips(s) {
+  const id = s.alarm ? "alarm" + s.snooze : s.over ? "over" : s.page;
+  if (id === chipsFor) return;
+  chipsFor = id;
+  const list = s.alarm ? [...(s.snooze ? [key("Snooze", "z", true)] : []), key("Dismiss", "Escape", true)] : s.over ? [key("Back", "Escape", true)] : TRY[s.page] || [];
+  $("chips").replaceChildren(...list.map(c => {
+    const b = document.createElement("button");
+    b.textContent = c.label; b.className = c.hot ? "hot" : ""; b.onclick = () => { c.go(); tick(); };
+    return b;
+  }));
+  $("chips").scrollLeft = 0;
+  $("text").placeholder = HINT[s.page] || "Ask VESPER something";
+  $("text").setAttribute("aria-label", HINT[s.page] || "Ask VESPER something");
+  for (const b of $("pages").children) {
+    const here = b.dataset.page === s.page;
+    if (here) { b.setAttribute("aria-current", "page"); $("pages").scrollLeft = b.offsetLeft - ($("pages").clientWidth - b.offsetWidth) / 2; }
+    else b.removeAttribute("aria-current");
+  }
+}
+
+// ---- the main loop
+function tick() {
+  const s = JSON.parse(demo.frame());
+  for (const [y, runs] of s.rows) { screen[y] = runs; paint(y); }
+  if (s.last && s.last !== last.last) $("live").textContent = s.last;
+  chips(s);
+  last = s;
+}
+let from = null;
+const cell = e => { const r = cv.getBoundingClientRect(); return [Math.floor((e.clientY - r.top) / r.height * rows), Math.floor((e.clientX - r.left) / r.width * cols)]; };
+cv.addEventListener("pointerdown", e => { from = {y: e.clientY, moved: false}; cv.setPointerCapture(e.pointerId); });
+cv.addEventListener("pointermove", e => {
+  if (!from) return;
+  while (Math.abs(e.clientY - from.y) > 18) { const up = e.clientY > from.y; from.y += up ? 18 : -18; from.moved = true; demo.scroll(up); }
+});
+cv.addEventListener("pointerup", e => { if (from && !from.moved) { demo.tap(...cell(e)); tick(); } from = null; });
+cv.addEventListener("pointercancel", () => { from = null; });
+cv.addEventListener("wheel", e => { e.preventDefault(); demo.scroll(e.deltaY < 0); }, {passive: false});
+document.addEventListener("keydown", e => {
+  if (!demo || e.target.closest("input,button,a") || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.key.length === 1 || /^(Arrow|Page|End$|Enter|Escape|Backspace|Tab$)/.test(e.key)) { e.preventDefault(); demo.key(e.key); tick(); }
+});
+$("ask").addEventListener("submit", e => {
+  e.preventDefault();
+  const t = $("text").value.trim();
+  if (t && !(last.busy && !HINT[last.page])) { demo.say(t); $("text").value = ""; tick(); }
+});
+
+(async () => {
+  try {
+    const [py, zip] = await Promise.all([loadPyodide({indexURL: "py/", env: {HOME: "/home/deck", TZ: Intl.DateTimeFormat().resolvedOptions().timeZone}}),
+      fetch("app.zip").then(r => { if (!r.ok) throw Error("app.zip: " + r.status); return r.arrayBuffer(); })]);
+    $("stage").textContent = "Starting CYBERDECK and VESPER.";
+    py.unpackArchive(zip, "zip", {extractDir: "/app"});
+    $("screen").hidden = $("ui").hidden = false; $("boot").hidden = true;
+    fit();
+    py.globals.set("page_args", py.toPy([cols, rows, Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"]));
+    demo = py.runPython(`
+import os, sys
+os.makedirs(os.path.expanduser("~"), exist_ok=True)
+os.environ["CYBERDECK_MESH_HISTORY"] = "/tmp/mesh_history.jsonl"
+sys.path[:0] = ["/app"]
+import deck_web
+deck_web.Demo(*page_args)`);
+    look = JSON.parse(demo.palette());
+    $("pages").replaceChildren(...look.pages.map((p, i) => {
+      const b = document.createElement("button");
+      b.textContent = b.dataset.page = p;
+      b.onclick = () => { if (last.over || last.alarm) demo.key("Escape"); demo.key(String((i + 1) % 10)); tick(); };
+      return b;
+    }));
+    refit(); tick();
+    new ResizeObserver(refit).observe($("wall"));
+    if (window.visualViewport) visualViewport.addEventListener("resize", refit);
+    setInterval(tick, 100);
+  } catch (e) {
+    console.error(e);
+    $("screen").hidden = $("ui").hidden = true; $("boot").hidden = false;
+    $("stage").textContent = "It didn't start. Reload to try again; it needs a browser from the last couple of years.";
+  }
+})();
+</script>
+</body>
+</html>

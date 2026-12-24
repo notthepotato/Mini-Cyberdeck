@@ -10,6 +10,9 @@ boots up as **CYBERDECK**.
 
 Printables: <https://www.printables.com/model/1882946-mini-cyber-deck>
 
+**[Try it in your browser](https://notthepotato.github.io/cyberdeck/)**, phone or
+computer: the real code, with pretend hardware.
+
 ![Mini-Cyberdeck title screen](docs/00_title.png)
 
 ## Screenshots
@@ -506,6 +509,14 @@ ShellCheck on the scripts, on every push.
 
     pip install meshtastic pyte
     python -m unittest discover -s tests -v
+
+`demo/` is the browser version. It runs `cyberdeck.py` and VESPER unchanged in
+[Pyodide](https://pyodide.org) (Python for the browser, MPL-2.0) and swaps in
+made-up hardware (`deck_web.py`). To rebuild it, with VESPER cloned next to this folder:
+
+    npm pack pyodide@0.28.3 && tar xzf pyodide-0.28.3.tgz
+    pip download --no-deps tzdata
+    python3 demo/build.py --vesper ../Vesper --pyodide package --tzdata tzdata-*.whl --out site
 
 ## License
 

@@ -14,6 +14,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: VESPER, for the browser demo's test
+        uses: actions/checkout@v4
+        with:
+          repository: notthepotato/Vesper
+          path: vesper
+
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"   # Raspberry Pi OS Bookworm ships 3.11
@@ -22,7 +28,7 @@ jobs:
         run: pip install meshtastic pyte
 
       - name: Python compiles
-        run: python -m py_compile UI/*.py
+        run: python -m py_compile UI/*.py demo/*.py
 
       - name: Shell scripts
         run: |

@@ -310,7 +310,9 @@ def wordwrap(text, width):
     """Wrap on word boundaries (long words still split) - for chat and prose."""
     if width <= 0:
         return []
-    return textwrap.wrap(text, width, break_long_words=True, replace_whitespace=False, drop_whitespace=True) or [""]
+    # line by line: a newline left inside a row would break the frame around it
+    return [seg for line in text.splitlines() or [""]
+            for seg in textwrap.wrap(line, width, break_long_words=True, drop_whitespace=True) or [""]]
 
 
 ANSI_RE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]")
@@ -3732,7 +3734,7 @@ class App:
             self._ser_ports(y0, 0, h, side)
             self._ser_console(y0, side, h, w - side)
         else:
-            ph = max(4, min(len(L.ports) + 4, h // 2))
+            ph = max(4, min(len(L.ports) + 5, h // 2))       # the ports, then the baud rate
             self._ser_ports(y0, 0, ph, w)
             self._ser_console(y0 + ph, 0, h - ph, w)
 
@@ -3742,6 +3744,7 @@ class App:
         P.box(y, x, h, w, "PORTS", tag=st[0], tag_attr=st[1])
         iw = w - 4
         yy = y + 1
+        full = h >= len(L.ports) + 9        # room for every setting too; if not, the ports matter most
         if not L.ports:
             P.put(yy, x + 2, "no USB serial ports", C["warn"])
             P.put(yy + 1, x + 2, clip("plug in a device,", iw), C["dim"])
@@ -3749,7 +3752,7 @@ class App:
             yy += 4
         else:
             for i, p in enumerate(L.ports):
-                if yy >= y + h - 6:
+                if yy >= y + h - 2:
                     break
                 here = i == L.sel
                 live = L.connected and p == L.port
@@ -3759,7 +3762,7 @@ class App:
                 if live:
                     P.put(yy, x + w - 6, "LIVE", C["ok"] | BOLD)
                 yy += 1
-            yy += 1
+            yy += full
         settings = [
             ("BAUD", str(L.baud), C["pri"] | BOLD),
             ("FRAME", "8N1", C["txt"]),
@@ -3797,7 +3800,7 @@ class App:
         window = disp[max(0, end - vis):end]
         kinds = {"rx": C["txt"], "tx": C["acc"] | BOLD, "sys": C["dim"]}
         if not disp and not L.connected:
-            P.put(y + 1, x + 2, "Select a port on the left and press O to open it.", C["dim"])
+            P.put(y + 1, x + 2, clip("Pick a port with [ and ], then press O to open it.", iw), C["dim"])
             P.put(y + 2, x + 2, clip("Then press ENTER to type and send a line to the device.", iw), C["dim"])
         for i, (seg, kind) in enumerate(window):
             P.put(y + 1 + i, x + 2, seg, kinds.get(kind, C["txt"]))
