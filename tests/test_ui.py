@@ -140,6 +140,8 @@ class VesperPage(unittest.TestCase):
         from test_vesperlink import TOKEN, FakeVesper
         fake = FakeVesper(alerts={"reminders": 2, "push": True, "push_error": None, "last_event_id": 0,
                                   "next_reminder": {"id": 1, "due": time.time() + 1200, "text": "check the print"}})
+        fake.extra = {"calendar": {"today": 1, "next": {"title": "Dentist", "start": time.time() + 3600},
+                                   "linked": {"home": "HTTP 404"}}}
         deck = Deck(132, 40, ["--vesper", fake.url], env={"CYBERDECK_VESPER_TOKEN": TOKEN})
         try:
             deck.pump(1.5)
@@ -147,6 +149,8 @@ class VesperPage(unittest.TestCase):
             text = deck.text
             self.assertIn("check the print (+1)", text)
             self.assertIn("ntfy · on", text)
+            self.assertRegex(text, r"NEXT\s+\d\d:\d\d Dentist")
+            self.assertIn("can't read home", text)
             self.assertIn("math · wiki · time", text)
             deck.key("1", 1.0)                               # alerts pop up on any page
             fake.add("printer", "trident finished printing benchy.gcode.")

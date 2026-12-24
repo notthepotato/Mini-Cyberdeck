@@ -21,6 +21,7 @@ class FakeVesper:
         self.has_events = has_events
         self.alerts = alerts
         self.asked = []
+        self.extra = {}                      # more /status keys
         self.mesh = []                       # what the deck posted to /mesh
         self.mesh_send = []                  # messages to hand it
         self.mesh_full = False
@@ -50,6 +51,7 @@ class FakeVesper:
                     st = {"name": "Vesper", "brain_mode": "auto", "busy": False, "local_model": "x/qwen:4B",
                           "local_up": True, "model": "haiku", "effort": "low", "notes": 2, "web_search": True,
                           "printers": ["trident"]}
+                    st.update(outer.extra)
                     if outer.alerts is not None:
                         st["alerts"] = outer.alerts
                     return self._json(200, st)

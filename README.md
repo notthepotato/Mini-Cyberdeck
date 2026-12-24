@@ -406,6 +406,8 @@ the deck never freezes while it thinks.
   **!!**, go to the log, and make the deck beep until you press a key, on any
   page (VESPER 0.3+). The installer can also send them to your phone with the
   free ntfy app.
+* **Calendar** — VESPER (0.5+) keeps a calendar and can read the one on your
+  phone. The box shows the next event, and a heads-up pops up 15 minutes before.
 * **Mesh** — with a T-Beam connected on the MESH page, VESPER (0.4+) can read
   the mesh chat ("any new mesh messages?", "who's on the mesh?") and send for
   you ("tell Dave on the mesh I'm on my way"). It repeats the message and the

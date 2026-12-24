@@ -4135,6 +4135,18 @@ class App:
                 if al.get("push"):
                     rows.append(("PUSH", "ntfy · " + ("FAILING: " + al["push_error"] if al.get("push_error") else "on"),
                                  C["warn"] if al.get("push_error") else C["dim"]))
+            cal = s.get("calendar")
+            if isinstance(cal, dict):                # VESPER 0.5+
+                nxt = cal.get("next") or {}
+                bad = [n for n, st in (cal.get("linked") or {}).items() if st != "ok"]
+                if nxt.get("start"):
+                    away = nxt["start"] - time.time()
+                    fmt = "%H:%M" if away < 43200 else "%a %H:%M" if away < 6 * 86400 else "%b %d"
+                    rows.append(("NEXT", f"{time.strftime(fmt, time.localtime(nxt['start']))} {nxt.get('title', '')}", C["acc"]))
+                else:
+                    rows.append(("NEXT", "calendar clear", C["dim"]))
+                if bad:
+                    rows.append(("CAL", f"can't read {', '.join(bad)}", C["warn"]))
             ms = s.get("mesh")
             if isinstance(ms, dict) and self.mesh:   # VESPER 0.4+: it can read and send on the mesh
                 rows.append(("MESH", f"{ms.get('nodes', 0)} nodes · {ms.get('unread', 0)} unread" if ms.get("connected")
@@ -4169,7 +4181,7 @@ class App:
                 yy += 1
         tries = ["what's the weather?", "weather in Tokyo tomorrow?"]
         tries += [f"how's the {p} doing?" for p in (s.get("printers") or [])[:2]]
-        tries += ["remember the 0.6 nozzle is on", "what do you remember?"]
+        tries += ["what's on my calendar this week?", "remember the 0.6 nozzle is on", "what do you remember?"]
         if (s.get("mesh") or {}).get("connected"):
             tries[1:1] = ["any new mesh messages?", "tell everyone on the mesh I'm heading out"]
         if s.get("brain_mode") == "auto":
