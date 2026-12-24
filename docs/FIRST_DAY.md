@@ -79,7 +79,11 @@ These could only be guessed at without the hardware:
 - **Memory**, with the local model and voice both on. `cyberdeck --check` shows what's free and how fast the model answers.
 - **The fan reading**, if it looks impossibly high: start with `cyberdeck --debounce 100`.
 
-## 7. Make a backup
+## 7. Your PC, if you want VESPER to work it
+
+Run `bash ~/Vesper/pc.sh` on the deck, open [VesperPC.exe](https://github.com/notthepotato/Vesper/releases/latest/download/VesperPC.exe) on your PC, and paste the code into it. Then try "how's my PC doing?", "open Discord" and "lock my PC". Commands stay off until you tick **Allow commands** in the app, and VESPER shows you each one first. [What it can do and what keeps it safe](https://github.com/notthepotato/Vesper#your-pc)
+
+## 8. Make a backup
 
 Once it's set up the way you like, run `bash ~/Vesper/backup.sh` and copy the file it makes off the deck. It holds VESPER's notes, reminders, lists, calendar and settings, passwords included, and puts them back on a new SD card.
 

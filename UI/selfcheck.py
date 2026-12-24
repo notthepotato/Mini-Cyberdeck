@@ -248,6 +248,13 @@ def check_vesper(r, target):
     push = (st.get("alerts") or {})
     r.add("off" if not push.get("push") else "look" if push.get("push_error") else "ok", "Phone alerts",
           "not set up" if not push.get("push") else push.get("push_error") or "on")
+    pc = st.get("pc")
+    if pc:
+        if pc.get("online"):
+            r.add("ok", "Your PC", f"{pc.get('name') or 'connected'}, commands {'allowed' if pc.get('commands') else 'off'}"
+                  + (", paused" if pc.get("paused") else ""))
+        else:
+            r.add("off", "Your PC", "paired, but it's off, asleep or VESPER PC isn't running")
     for name, why in ((st.get("calendar") or {}).get("linked") or {}).items():
         r.add("ok" if why == "ok" else "look", "Calendar", f"{name}: {'linked' if why == 'ok' else why}")
     check_voice(r, st, v)
