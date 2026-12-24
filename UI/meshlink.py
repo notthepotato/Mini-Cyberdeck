@@ -179,7 +179,12 @@ def g_bytes(m, f, default=b""):
 
 
 def g_str(m, f, default=""):
-    return g_bytes(m, f).decode("utf-8", "replace") or default
+    return printable(g_bytes(m, f).decode("utf-8", "replace")) or default
+
+
+def printable(text):
+    """Text from the radio with control characters blanked: a NUL would crash curses, others garble the screen."""
+    return "".join(ch if ch.isprintable() else " " for ch in text)
 
 
 def g_msg(m, f):
@@ -708,7 +713,7 @@ class MeshLink:
                 return                                      # our own broadcast echoed back
             if any(mm.pid == pid and mm.frm == frm for mm in self.messages if not mm.mine):
                 return                                      # the same packet again (e.g. replayed after a resync)
-            text = payload.decode("utf-8", "replace")
+            text = printable(payload.decode("utf-8", "replace"))
             if frm and frm == self.my_num:
                 # MeshBoost 1.1+: something the phone app (or another app) on this node sent. Shown as ours,
                 # and its receipts update like ours.
@@ -774,7 +779,8 @@ class MeshLink:
                 st = r.get("status", "")
                 if st == "sending":
                     st = "not confirmed"                    # the deck closed before an answer came
-                loaded.append(Message(float(r["t"]), int(r["frm"]), int(r["to"]), str(r["text"]), int(r.get("pid", 0)),
+                loaded.append(Message(float(r["t"]), int(r["frm"]), int(r["to"]), printable(str(r["text"])),
+                                      int(r.get("pid", 0)),
                                       mine=bool(r.get("mine")), status=st, snr=r.get("snr"), rssi=r.get("rssi"),
                                       hops=r.get("hops"), channel=int(r.get("channel", 0)), via=str(r.get("via", ""))))
             except (KeyError, TypeError, ValueError):

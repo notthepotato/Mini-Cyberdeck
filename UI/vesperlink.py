@@ -24,6 +24,8 @@ SEARCH_DIRS = ("~/Vesper", "~/VESPER", "~/vesper")
 BRAIN_LABELS = {"instant": "instant", "local": "on-device", "claude": "claude"}
 ASK_TIMEOUT = 150          # seconds; a web search plus a few tool calls can take a while
 STATUS_TIMEOUT = 4
+MESH_SYNC_S = 2.0          # how often VESPER hears about the mesh and can hand over messages to send
+MESH_MESSAGES = 40         # how much chat it gets
 
 
 def read_env(path):
@@ -88,6 +90,12 @@ class VesperLink:
         self._last_event = None        # newest VESPER event id seen; None until the first poll
         self.new_alerts = 0            # reminders / printer alerts the UI hasn't announced yet
         self.last_alert = ""
+        self._mesh_next = 0.0
+        self._mesh_busy = False
+        self._mesh_last = None         # the picture VESPER already has
+        self._mesh_out = collections.deque()       # messages VESPER wants sent; the UI thread sends them
+        self._mesh_results = []
+        self._mesh_read_t = 0.0
         self.configure(target)
 
     # ---- setup -------------------------------------------------------------
@@ -218,6 +226,63 @@ class VesperLink:
             self.unread += 1
             self.new_alerts += 1
         self._last_event = max(last, self._last_event)
+
+    # ---- mesh ------------------------------------------------------------------
+    # The deck owns the radio's USB port, so VESPER (0.4+) gets the chat and node list from here and hands
+    # back messages to transmit. VESPER only does that after you've heard the message and said yes.
+    def mesh_sync(self, mesh, looking=False):
+        """Called from the UI thread on every tick: send what VESPER queued, and check in every couple of seconds."""
+        while self._mesh_out:
+            item = self._mesh_out.popleft()
+            try:
+                oid, to, text = int(item["id"]), int(item["to"]), str(item["text"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            ok = bool(mesh.connected and mesh.synced and mesh.send_text(text, to))
+            self._mesh_results.append({"id": oid, "ok": ok, "error": "" if ok else (mesh.error or "not connected")})
+            self.log.add(f"vesper: mesh message to {mesh.name(to)} " + ("sent" if ok else "failed"), "ok" if ok else "warn")
+            self._mesh_next = 0.0                    # tell VESPER right away
+        now = time.monotonic()
+        if not self.online or self._mesh_busy or now < self._mesh_next:
+            return
+        self._mesh_next = now + MESH_SYNC_S
+        self._mesh_busy = True
+        results, self._mesh_results = self._mesh_results, []
+        threading.Thread(target=self._mesh_worker, args=(self._mesh_picture(mesh, looking), results), daemon=True).start()
+
+    def _mesh_picture(self, mesh, looking):
+        msgs = mesh.message_list()[-MESH_MESSAGES:]
+        if looking and msgs:
+            self._mesh_read_t = msgs[-1].t           # you're reading them on the MESH page
+        return {
+            "connected": bool(mesh.connected and mesh.synced),
+            "me": mesh.my_num,
+            "channel": mesh.channels.get(0) or mesh.preset_name,
+            "read_t": self._mesh_read_t,
+            "nodes": [{"num": n.num, "short": n.short, "long": n.long, "hops": n.hops, "battery": n.battery,
+                       "heard": n.last_heard} for n in mesh.sorted_nodes()],
+            "messages": [{"t": m.t, "frm": m.frm, "to": m.to, "text": m.text, "mine": m.mine, "status": m.status}
+                         for m in msgs],
+        }
+
+    def _mesh_worker(self, picture, results):
+        try:
+            body = {"same": True} if picture == self._mesh_last else dict(picture)
+            r = self._request("POST", "/mesh", {**body, "results": results})
+            results = []
+            self._mesh_last = None if r.get("need_full") else picture     # VESPER restarted: send it all next time
+            for item in r.get("send") or []:
+                if isinstance(item, dict):
+                    self._mesh_out.append(item)
+        except urllib.error.HTTPError as e:
+            self._mesh_last = None
+            self._mesh_next = time.monotonic() + (60.0 if e.code == 404 else 10.0)       # 404: VESPER before 0.4
+        except (urllib.error.URLError, OSError, ValueError):
+            self._mesh_last = None
+            self._mesh_next = time.monotonic() + 10.0
+        finally:
+            self._mesh_results = results + self._mesh_results                # not delivered: try again
+            self._mesh_busy = False
 
     def _service_state(self):
         if not self.dir or not shutil.which("systemctl"):

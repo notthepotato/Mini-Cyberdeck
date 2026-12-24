@@ -21,6 +21,9 @@ class FakeVesper:
         self.has_events = has_events
         self.alerts = alerts
         self.asked = []
+        self.mesh = []                       # what the deck posted to /mesh
+        self.mesh_send = []                  # messages to hand it
+        self.mesh_full = False
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -63,6 +66,10 @@ class FakeVesper:
                 if self.path == "/ask":
                     outer.asked.append(body.get("text"))
                     return self._json(200, {"reply": "On it.", "brain": "local", "seconds": 1.2})
+                if self.path == "/mesh" and outer.has_events:
+                    outer.mesh.append(body)
+                    send, outer.mesh_send = outer.mesh_send, []
+                    return self._json(200, {"send": send, "need_full": outer.mesh_full})
                 return self._json(404, {})
 
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
@@ -145,6 +152,74 @@ class VesperLinkTest(unittest.TestCase):
         self.poll()
         self.assertTrue(self.v.online)
         self.assertEqual(self.alerts(), [])
+
+
+class MeshSync(unittest.TestCase):
+    """The deck shows VESPER the mesh and sends what VESPER hands it, against the fake node."""
+
+    def setUp(self):
+        from fake_node import FakeNode
+        import meshlink
+        os.environ["CYBERDECK_VESPER_TOKEN"] = TOKEN
+        self.fake = FakeVesper()
+        self.node = FakeNode()
+        self.mesh = meshlink.MeshLink()
+        self.v = vesperlink.VesperLink(Log(), self.fake.url)
+        self.v.online = True
+        self.mesh.connect(self.node.path)
+        self.until(lambda: self.mesh.synced and self.mesh.message_list())
+
+    def tearDown(self):
+        self.mesh.close()
+        self.node.stop = True
+        self.fake.close()
+
+    def until(self, cond):
+        end = time.time() + 5
+        while not cond():
+            self.assertLess(time.time(), end, "timed out")
+            time.sleep(0.02)
+
+    def sync(self, looking=False):
+        n = len(self.fake.mesh)
+        self.v._mesh_next = 0.0
+        self.v.mesh_sync(self.mesh, looking)
+        self.until(lambda: len(self.fake.mesh) > n and not self.v._mesh_busy)
+        return self.fake.mesh[-1]
+
+    def test_picture_then_only_changes(self):
+        p = self.sync()
+        self.assertTrue(p["connected"])
+        self.assertEqual({n["long"] for n in p["nodes"]}, {"Peer node", "Far node"})
+        self.assertEqual((p["messages"][-1]["text"], p["read_t"]), ("hello deck ☕", 0.0))
+        self.assertTrue(self.sync()["same"])
+        self.assertEqual(self.sync(looking=True)["read_t"], self.mesh.message_list()[-1].t)
+        self.fake.mesh_full = True                           # VESPER restarted
+        self.assertTrue(self.sync(looking=True)["same"])
+        self.assertIn("nodes", self.sync(looking=True))
+
+    def test_sends_what_vesper_hands_over_once(self):
+        self.fake.mesh_send = [{"id": 7, "to": 0x0BADF00D, "text": "on my way"}]
+        self.sync()
+        p = self.sync()                                     # sends it, and reports back at once
+        self.assertEqual(p["results"], [{"id": 7, "ok": True, "error": ""}])
+        self.assertEqual(self.sync()["results"], [])
+        sent = [m for m in self.mesh.message_list() if m.mine]
+        self.assertEqual([(m.to, m.text) for m in sent], [(0x0BADF00D, "on my way")])
+
+    def test_unplugged_reports_a_failure(self):
+        self.fake.mesh_send = [{"id": 8, "to": 0x0BADF00D, "text": "x"}, {"junk": 1}]
+        self.sync()
+        self.mesh.close()
+        p = self.sync()
+        self.assertFalse(p["connected"])
+        self.assertEqual((p["results"][0]["id"], p["results"][0]["ok"]), (8, False))
+
+    def test_older_vesper_is_left_alone(self):
+        self.fake.has_events = False
+        self.v.mesh_sync(self.mesh)
+        self.until(lambda: not self.v._mesh_busy)
+        self.assertGreater(self.v._mesh_next, time.monotonic() + 30)
 
 
 if __name__ == "__main__":

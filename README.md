@@ -406,6 +406,10 @@ the deck never freezes while it thinks.
   **!!**, go to the log, and make the deck beep until you press a key, on any
   page (VESPER 0.3+). The installer can also send them to your phone with the
   free ntfy app.
+* **Mesh** — with a T-Beam connected on the MESH page, VESPER (0.4+) can read
+  the mesh chat ("any new mesh messages?", "who's on the mesh?") and send for
+  you ("tell Dave on the mesh I'm on my way"). It repeats the message and the
+  recipient first and only sends after you say yes. From your iPhone too.
 
 | Key | Does |
 |-----|------|

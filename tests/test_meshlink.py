@@ -167,6 +167,19 @@ class EndToEnd(LinkCase):
         self.assertEqual(sum(1 for m in L.message_list() if m.text == "hello deck ☕"), 1)
 
 
+    def test_control_characters_from_the_radio_are_blanked(self):
+        L = self.link
+        fr = mesh_pb2.FromRadio()
+        p = fr.packet
+        setattr(p, "from", PEER)
+        p.to, p.id = 0xFFFFFFFF, 0x4343
+        p.decoded.portnum = 1
+        p.decoded.payload = b"a\x00b\x1b[2J\nc"
+        self.node.send(fr)
+        self.wait(lambda: any(m.pid == 0x4343 for m in L.message_list()))
+        self.assertEqual(next(m.text for m in L.message_list() if m.pid == 0x4343), "a b [2J c")
+
+
 class OlderMeshBoost(LinkCase):
     node_kwargs = {"version": "1.0.0", "extra": {}}
 

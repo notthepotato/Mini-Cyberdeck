@@ -1940,6 +1940,9 @@ class Painter:
             self.s.addstr(y + self.oy, x + self.ox, text, attr)
         except curses.error:
             pass
+        except ValueError:              # curses refuses a NUL; text from outside must not take the deck down
+            if "\x00" in text:
+                self.put(y, x, text.replace("\x00", " "), attr)
 
     def ink(self, y, x, s, attr):
         """put() that leaves spaces transparent"""
@@ -2285,6 +2288,9 @@ class App:
             V.poll(3.0 if on_vesper else 10.0)     # 10 s off the page, so reminders still pop up on time
             if on_vesper:
                 V.unread = 0
+            if self.mesh:
+                looking = PAGES[self.page] == "MESH" and not self.saver
+                V.mesh_sync(self.mesh, looking)    # VESPER reads the chat, and sends what you've said yes to
             if V.new_alerts:
                 V.new_alerts = 0
                 self.alarm, self.alarm_msg = True, V.last_alert   # pop up and beep until a key is pressed
@@ -4129,6 +4135,10 @@ class App:
                 if al.get("push"):
                     rows.append(("PUSH", "ntfy · " + ("FAILING: " + al["push_error"] if al.get("push_error") else "on"),
                                  C["warn"] if al.get("push_error") else C["dim"]))
+            ms = s.get("mesh")
+            if isinstance(ms, dict) and self.mesh:   # VESPER 0.4+: it can read and send on the mesh
+                rows.append(("MESH", f"{ms.get('nodes', 0)} nodes · {ms.get('unread', 0)} unread" if ms.get("connected")
+                             else "T-Beam not connected", C["txt"] if ms.get("connected") else C["dim"]))
             tools = ["weather"] + (["web"] if s.get("web_search") else []) + list(s.get("printers") or [])
             if isinstance(al, dict):
                 tools[1:1] = ["math", "wiki", "time"]
@@ -4160,6 +4170,8 @@ class App:
         tries = ["what's the weather?", "weather in Tokyo tomorrow?"]
         tries += [f"how's the {p} doing?" for p in (s.get("printers") or [])[:2]]
         tries += ["remember the 0.6 nozzle is on", "what do you remember?"]
+        if (s.get("mesh") or {}).get("connected"):
+            tries[1:1] = ["any new mesh messages?", "tell everyone on the mesh I'm heading out"]
         if s.get("brain_mode") == "auto":
             tries.append("ask Claude to explain PID tuning")
         if s.get("web_search"):
