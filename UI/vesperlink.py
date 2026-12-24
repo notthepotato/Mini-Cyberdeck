@@ -383,6 +383,9 @@ class VesperLink:
         """Start a new conversation (VESPER forgets the current thread, not its saved notes)."""
         if not self.configured:
             return
+        if self.busy:                                # VESPER would only get to it after the answer, and we'd time out
+            self._add(Msg("sys", "still answering, press N again once it's done"))
+            return
 
         def work():
             try:

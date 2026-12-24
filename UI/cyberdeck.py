@@ -1975,13 +1975,12 @@ class Painter:
         text = text[: self.w - x]
         if not text:
             return
+        if not text.isprintable():      # a tab or an escape code would shift the row, and curses refuses a NUL
+            text = "".join(ch if ch.isprintable() else " " for ch in text)
         try:
             self.s.addstr(y + self.oy, x + self.ox, text, attr)
         except curses.error:
             pass
-        except ValueError:              # curses refuses a NUL; text from outside must not take the deck down
-            if "\x00" in text:
-                self.put(y, x, text.replace("\x00", " "), attr)
 
     def ink(self, y, x, s, attr):
         """put() that leaves spaces transparent"""
