@@ -115,7 +115,7 @@ fi
 echo
 echo "All set. From the next boot the Pi goes straight into CYBERDECK."
 echo "  * Q quits to a text prompt; type 'cyberdeck' to restart it or 'desktop' for the desktop."
-echo "  * Text too small or big? Run the installer's Display option, or edit FONT_SIZE in $LAUNCH"
+echo "  * Text too small or big? Run the installer (bash install.sh) and choose Display"
 echo "  * Undo: bash $DIR/uninstall-autostart.sh"
 [ "$OFFER_REBOOT" = 1 ] || exit 0
 echo

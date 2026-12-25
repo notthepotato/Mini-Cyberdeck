@@ -16,7 +16,7 @@ If it says there's no such file, your copy is somewhere else or older than the i
 curl -fsSL https://raw.githubusercontent.com/notthepotato/Mini-Cyberdeck/master/install.sh | bash -s -- --update
 ```
 
-This updates the app, and VESPER if it's installed. If the VESPER part fails, it goes back to the version that worked; just run it again. No VESPER yet? `bash ~/Mini-Cyberdeck/install.sh --only vesper` sets it up.
+This updates the app, and VESPER if it's installed. At the end it says what it updated. If it says "couldn't pull", check the internet connection and run it again. If the VESPER part fails, it goes back to the version that worked; just run it again. No VESPER yet? `bash ~/Mini-Cyberdeck/install.sh --only vesper` sets it up.
 
 ## 2. Let the deck test itself
 
@@ -63,6 +63,8 @@ It downloads about 200 MB, says something, and repeats back what it hears. After
 
 ## 5. Try these
 
+Start CYBERDECK again (`cyberdeck`) and press **0** for the VESPER page. The mesh ones need it open, with the T-Beam plugged in.
+
 ![The VESPER page with a timer running](10_vesper_today.png)
 
 | Say or type | What should happen |
@@ -93,7 +95,7 @@ Run `bash ~/Vesper/pc.sh` on the deck (if it asks to let other devices on your n
 
 ## 8. The room sensor, if your Human Detector is on your Wi-Fi
 
-Update the detector, put it on your home Wi-Fi, then run `bash ~/Vesper/room.sh` on the deck. Ask "is anyone in my room?", and VESPER repeats alerts you missed when you come back. [How it works](https://github.com/notthepotato/Vesper#room-sensor)
+Update the detector, put it on your home Wi-Fi, then run `bash ~/Vesper/room.sh` on the deck. If it asks for a password, it's on the detector's screen: tap the gear, **Wi-Fi**, **Open on your phone**. Ask "is anyone in my room?", and VESPER repeats alerts you missed when you come back. [How it works](https://github.com/notthepotato/Vesper#room-sensor)
 
 ## 9. Make a backup
 

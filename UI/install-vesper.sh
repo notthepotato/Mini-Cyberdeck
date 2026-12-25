@@ -38,6 +38,7 @@ env_value() {   # env_value KEY -> value from VESPER's .env (empty if unset)
     sed -n "s/^$1=//p" "$VDIR/.env" | tail -n 1 | tr -d '"'"'"
 }
 set_env() {     # set_env KEY VALUE in VESPER's .env (in place if the line exists)
+    if [ -n "$(tail -c 1 "$VDIR/.env")" ]; then echo >> "$VDIR/.env"; fi     # a last line without its line break
     if grep -q "^$1=" "$VDIR/.env"; then
         sed -i "s|^$1=.*|$1=$2|" "$VDIR/.env"
     else

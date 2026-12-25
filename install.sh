@@ -42,11 +42,13 @@ fi
 
 UI_SRC="$SRC/UI"
 TARGET="${CYBERDECK_DIR:-$HOME/Documents/UI}"
+TARGET_GIVEN="${CYBERDECK_DIR:-}"
 VDIR="${VESPER_DIR:-$HOME/Vesper}"
 TEXT_MODE=0
 ACTION=""
 PICKS=""
 BACK_TO_MENU=0
+STALE=0
 
 usage() { sed -n '2,14p' "$SRC/install.sh" | sed 's/^# \{0,1\}//'; }
 
@@ -57,9 +59,10 @@ while [ $# -gt 0 ]; do
         --only) ACTION=install; PICKS="$(echo "${2:-}" | tr ',' ' ')"; shift ;;
         --update) ACTION=update ;;
         --after-update) ACTION=after-update ;;
+        --stale) STALE=1 ;;
         --menu) BACK_TO_MENU=1 ;;
         --status) ACTION=status ;;
-        --dir) TARGET="${2:?--dir needs a folder}"; shift ;;
+        --dir) TARGET="${2:?--dir needs a folder}"; TARGET_GIVEN=1; shift ;;
         --text) TEXT_MODE=1 ;;
         -h | --help) usage; exit 0 ;;
         *) echo "Unknown option: $1 (see --help)"; exit 1 ;;
@@ -69,6 +72,14 @@ done
 if [ "$(id -u)" -eq 0 ] && [ "$ACTION" != status ]; then
     echo "Run this as your normal user (not with sudo); it asks for sudo itself."
     exit 1
+fi
+if [ -z "$TARGET_GIVEN" ] && [ ! -f "$TARGET/cyberdeck.py" ]; then
+    # not in the usual place: the 'cyberdeck' command and the autostart know where it is
+    for f in "$HOME/.local/bin/cyberdeck" "$HOME/.bash_profile" "$HOME/.profile"; do
+        [ -f "$f" ] || continue
+        d="$(sed -n 's|.*bash "\(/[^"]*\)/launch-cyberdeck\.sh".*|\1|p' "$f" | head -n1)"
+        if [ -n "$d" ] && [ -f "$d/cyberdeck.py" ]; then TARGET="$d"; break; fi
+    done
 fi
 case "$TARGET" in /*) ;; *) TARGET="$PWD/$TARGET" ;; esac
 [ -d "$TARGET" ] && TARGET="$(cd "$TARGET" && pwd)"
@@ -171,6 +182,17 @@ apt_install() {   # installs the packages that exist in this OS's repos and aren
 }
 count_installed() { local n=0 p; for p in "$@"; do pkg_installed "$p" && n=$((n + 1)); done; echo "$n"; }
 
+keep_display() {   # a text size or margin typed into the old launch script moves to cyberdeck.conf
+    local name old
+    for name in FONT_SIZE MARGIN; do
+        old="$(sed -n "s/^$name=[^0-9]*\([0-9][0-9]*\)[^0-9]*\$/\1/p" "$TARGET/launch-cyberdeck.sh" 2>/dev/null | head -n1)"
+        [ -n "$old" ] && [ -z "$(conf_get "CYBERDECK_$name")" ] || continue
+        case "$name$old" in FONT_SIZE11 | MARGIN2) continue ;; esac     # the defaults
+        conf_set "CYBERDECK_$name" "$old"
+        say "      kept your $([ "$name" = MARGIN ] && echo margin || echo 'text size') of $old"
+    done
+}
+
 # ---- the parts ---------------------------------------------------------------------------
 do_app() {
     header "CYBERDECK app -> $TARGET"
@@ -181,6 +203,7 @@ do_app() {
         mkdir -p "$TARGET"
         stamp="$(date +%Y%m%d-%H%M%S)"
         backup="$TARGET/.backup/$stamp"
+        keep_display
         for f in $APP_FILES; do
             [ -f "$UI_SRC/$f" ] || continue
             if [ -f "$TARGET/$f" ] && ! cmp -s "$UI_SRC/$f" "$TARGET/$f"; then
@@ -323,11 +346,13 @@ do_update() {
         if git -C "$SRC" pull --ff-only -q; then
             say "      repo now at $(git -C "$SRC" log -1 --format='%h %s')"
         else
-            say "      couldn't pull (no internet, or local changes); updating from what's here"
+            say "      couldn't download the new version; carrying on with the copy that's here"
+            PULL_FAILED=1
         fi
     fi
     # the installer itself may have changed: carry on with the new copy
     local args=(--after-update --dir "$TARGET")
+    [ "${PULL_FAILED:-0}" = 1 ] && args+=(--stale)
     [ "$TEXT_MODE" = 1 ] && args+=(--text)
     [ "$BACK_TO_MENU" = 1 ] && args+=(--menu)
     exec bash "$SRC/install.sh" "${args[@]}"
@@ -354,7 +379,23 @@ after_update() {
             say "      VESPER update didn't finish; run the update again. Details: /tmp/vesper-update.log"
         fi
     fi
-    show "Update done" "Updated: ${did[*]:-nothing (nothing installed yet)}.
+    if [ ${#did[@]} -eq 0 ] && [ ! -f "$TARGET/cyberdeck.py" ] && [ ! -d "$VDIR/.git" ]; then
+        show "Nothing to update" "CYBERDECK isn't in $TARGET.
+
+If it's in another folder, name it:
+  bash $SRC/install.sh --update --dir THE/FOLDER
+If this deck doesn't have it yet, set it up:
+  bash $SRC/install.sh"
+        return 0
+    fi
+    if [ "$STALE" = 1 ]; then
+        show "CYBERDECK is NOT up to date" "Couldn't download the new version. Either there's no internet, or files in
+$SRC were changed. To see which:
+  git -C $SRC status --short
+Then run the update again."
+        return 0
+    fi
+    show "Update done" "Updated: ${did[*]:-nothing}.
 
 To flash newer MeshBoost firmware onto the T-Beam, run the MESH add-on again from the menu.
 Restart CYBERDECK (Q, then 'cyberdeck') to use the new version.
